@@ -1,0 +1,180 @@
+================================================================================
+  OCR_Documentos - COMECE AQUI
+================================================================================
+
+Este é o arquivo para começar. Se você quer usar o programa, leia isto primeiro.
+
+---
+
+1. O QUE É ESTE PROGRAMA?
+
+   OCR_Documentos é uma ferramenta que lê texto de imagens usando IA.
+   
+   - Carregue uma foto/scan de um documento
+   - O programa extrai o texto automaticamente
+   - Você pode salvar, buscar e exportar os textos
+   
+   Tecnologias: Python, Tesseract OCR, OpenCV, customtkinter
+
+---
+
+2. INSTALAÇÃO EM OUTRA MÁQUINA (Importante!)
+
+   ⚠️  O programa NÃO funciona apenas com o .exe!
+   
+   Você DEVE instalar as dependências (Python packages e Tesseract).
+   
+   OPÇÃO A: Instalação automática (recomendado)
+   ────────────────────────────────────
+   1. Clique 2x em "install_dependencies.bat"
+   2. O script instala tudo (5-10 minutos)
+   3. Pronto!
+   
+   OPÇÃO B: Manual
+   ────────────────────────────────────
+   1. Instale Python 3.10+ (https://python.org)
+   2. Execute: pip install -r requirements.txt
+   3. Instale Tesseract OCR em: C:\Program Files\Tesseract-OCR
+      Download: https://github.com/UB-Mannheim/tesseract/wiki
+   4. Pronto!
+   
+   VALIDAR INSTALAÇÃO:
+   ────────────────────────────────────
+   Execute: python validar_instalacao.py
+   (Deve mostrar ✅ para tudo)
+
+---
+
+3. ANTES DE COMEÇAR
+
+   Você precisa de:
+   ✓ Windows 7+ (testado em Windows 10/11)
+   ✓ Python 3.10+ (instala automaticamente com o .bat)
+   ✓ Tesseract OCR (instala automaticamente com o .bat)
+   ✓ 1 GB de espaço em disco
+   
+   Tempo total: 5-10 minutos
+
+---
+
+4. INSTALAÇÃO RÁPIDA
+
+   Passo 1: Clique 2x em "install_dependencies.bat"
+   (Isto instala: Python packages + Tesseract OCR)
+   
+   Passo 2: Aguarde até aparecer mensagem de sucesso
+   
+   Passo 3: Abra "OCR_Documentos.exe"
+
+   Pronto! Você está dentro do programa.
+
+---
+
+5. PRIMEIRO USO
+
+   1. Crie uma pasta "imagens" no diretório do programa
+   2. Coloque imagens (JPG, PNG, BMP, TIFF) nela
+   3. Abra "OCR_Documentos.exe"
+   4. Vá para aba "Processar"
+   5. Selecione suas imagens
+   6. Clique "Processar Selecionadas"
+   7. Veja os textos extraídos na aba "Resultados"
+
+---
+
+6. ESTRUTURA DE PASTAS
+
+   OCR_Documentos/
+   ├── OCR_Documentos.exe           ← Execute isto para abrir o programa
+   ├── install_dependencies.bat     ← Execute isto para instalar dependências
+   ├── validar_instalacao.py        ← Use isto para testar a instalação
+   ├── imagens/                     ← Coloque suas imagens aqui
+   ├── resultados/
+   │   └── textos_extraidos/        ← Aqui ficam os textos extraídos
+   ├── requirements.txt             ← Lista de dependências Python
+   └── *.md                         ← Documentação
+
+---
+
+7. RECURSOS PRINCIPAIS
+
+   ✓ Aba "Processar": Selecione imagens e extraia texto
+   ✓ Aba "Teste": Teste com imagens de exemplo
+   ✓ Aba "Resultados": Veja e gerencie arquivos extraídos
+   ✓ Aba "Histórico": Veja histórico de processamentos
+   ✓ Aba "Relatório": Gere estatísticas de uso
+
+---
+
+8. TROUBLESHOOTING
+
+   Problema: instalar dependencies erro
+   Solução: Abra cmd na pasta e execute:
+            pip install -r requirements.txt --force-reinstall
+
+   Problema: "Tesseract não foi detectado"
+   Solução: Instale em: C:\Program Files\Tesseract-OCR
+           Download: https://github.com/UB-Mannheim/tesseract/wiki
+   
+   Problema: "ModuleNotFoundError"
+   Solução: Execute: python validar_instalacao.py
+          (Mostra o que falta)
+
+   Problema: Não abrir nenhuma pasta (imagens/resultados)
+   Solução: Crie as pastas manualmente:
+           - Clique direito na pasta OCR_Documentos
+           - Novo → Pasta
+           - Nome: "imagens"
+
+---
+
+9. PARA DISTRIBUIR PARA OUTRA PESSOA
+
+   1. Leia: DISTRIBUIR.md (este guia completo)
+   2. Execute: criar_pacote_distribuicao.bat (cria .ZIP)
+   3. Envie o .ZIP para a outra pessoa
+   4. Ela descompacta, abre install_dependencies.bat, pronto!
+
+---
+
+10. DOCUMENTAÇÃO COMPLETA
+
+    Leia estes arquivos para mais detalhes:
+    
+    - README.md              (Documentação principal)
+    - README_MODULAR.md      (Explicação técnica dos módulos)
+    - DISTRIBUIR.md          (Como instalar em outra máquina - IMPORTANTE!)
+    - Este arquivo           (Guia rápido)
+
+---
+
+11. VALIDAR TUDO
+
+    Antes de usar, execute:
+    python validar_instalacao.py
+    
+    Deve mostrar:
+    ✅ Python 3.10+
+    ✅ customtkinter
+    ✅ pytesseract
+    ✅ Pillow
+    ✅ OpenCV
+    ✅ NumPy
+    ✅ Tesseract OCR
+
+---
+
+12. LICENÇA
+
+    Projeto de estágio - Dezembro 2025
+    Desenvolvido para fins educacionais
+
+---
+
+RESUMO:
+1. Execute: install_dependencies.bat
+2. Clique em: OCR_Documentos.exe
+3. Coloque imagens em: imagens/
+4. Use normalmente!
+
+Boa sorte! 🚀

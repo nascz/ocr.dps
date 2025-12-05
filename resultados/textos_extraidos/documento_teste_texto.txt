@@ -1,0 +1,18 @@
+DOCUMENTO DE IDENTIFICACAÃAO
+Nome: Maria Oliveira Santos
+
+CPF: 987.654.321-00
+
+RG: 12.345.678-9
+
+Data de Nascimento: 20/07/1985
+Orgao Emissor: SSP-MT
+
+Cidade: Barra do Bugres-MT
+
+INFORMACOES DO SISTEMA OCR:
+
+Este eh um documento de teste para validacao
+
+do sistema de reconhecimento optico de caracteres.
+Projeto de Estagio em Ciencia da Computacao.

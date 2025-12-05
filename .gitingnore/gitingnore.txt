@@ -1,0 +1,20 @@
+# Environments
+venv/
+env/
+
+# Build and distribution
+build/
+dist/
+*.spec
+
+# Python cache
+__pycache__/
+*.pyc
+
+# IDE
+.vscode/
+.idea/
+
+# Outros
+resultados/   # se não quiser subir a pasta de resultados
+imagens/      # se não quiser subir as imagens

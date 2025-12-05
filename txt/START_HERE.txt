@@ -1,0 +1,32 @@
+🎯 SISTEMA OCR - PROCESSAMENTO DE DOCUMENTOS
+
+📌 COMECE AQUI:
+1. Abra: OCR_Documentos.exe (este arquivo na raiz)
+2. Selecione imagens em "Processar" → "Imagens Disponíveis"
+3. Clique "Processar Selecionadas" ou "Processar Tudo"
+4. Veja resultados em "Resultados"
+
+📂 PASTAS PRINCIPAIS:
+- imagens/           → Coloque suas imagens aqui
+- resultados/        → Textos extraídos (automático)
+- OCR_Documentos.exe → Execute este arquivo
+
+⚙️ ATUALIZAR CÓDIGO:
+Se modificou arquivos em `cdigo/`:
+  → Execute: build_exe.bat
+  → Espere completar
+  → Use OCR_Documentos.exe novamente
+
+📖 MAIS INFORMAÇÕES:
+- README_BUILD.md → Como reconstruir o EXE
+- README.md → Documentação completa
+
+🚀 DICAS:
+- Coloque imagens em qualidade alta para melhor OCR
+- Suporta: PNG, JPG, JPEG, BMP, TIFF
+- Português, Inglês, e outros idiomas (se traineddata instalado)
+
+❓ PROBLEMAS?
+1. Tesseract instalado? (https://github.com/UB-Mannheim/tesseract/wiki)
+2. Arquivo `imagens/` existe?
+3. Tesseract no PATH ou em C:\Program Files\Tesseract-OCR\
