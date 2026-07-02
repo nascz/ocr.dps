@@ -1,0 +1,430 @@
+[p.1]
+DO PAPEL AO DIGITAL: RELATO DE EXPERIÊNCIA SOBRE O PROCESSO DE 
+DIGITALIZAÇÃO DOCUMENTAL  
+        Gabriel Lacerda de Souza  
+(Universidade Estadual de Ponta Grossa - UEPG)  
+        Karine de Fatima Almeida  
+(Universidade Estadual de Ponta Grossa - UEPG)  
+ 
+ 
+Resumo  
+A proposta deste trabalho consiste em apresentar um relato da experiência 
+profissional, atuando no Laboratório Multiusuário de Humanidades Digitais e Inovação 
+(LAMUHDI) do Museu Campos Gerais (MCG), da Universidade Estadual de Ponta 
+Grossa (UEPG), f uncionando desde 2015. Tal laboratório abrange os procedimentos 
+de: digitalização de acervos documentais em variados suportes; uso de softwares 
+livres, que garantem a operacionalidade do processo, na ação de digitalização dos 
+documentos com OCR e disponibi lização destes arquivos digitalizados no repositório 
+Memórias Digitais, de forma online e de acesso livre; além da experiência com 
+diferentes processos envolvendo inteligências artificiais para auxiliar e inovar em 
+projetos de transcrição, produção de lege ndas, produção de metadados, descrição 
+documental e outras operações. O LAMUHDI trabalha com documentação própria, 
+além de outros espaços arquivísticos e museais da região dos Campos Gerais, como 
+por exemplo do Centro de Documentação e Pesquisa em História  (C.D.P.H.), do 
+Departamento de História (DEHIS -UEPG). Se tem por intuito descrever como as 
+tarefas supracitadas são realizadas no ambiente do laboratório, como a equipe se 
+organiza e atua no cotidiano, como se dá a busca por soluções de modo a desenvolver  
+métodos de padronização e aprimoramento futuro no laboratório. O principal objetivo 
+do LAMUHDI é digitalizar todo acervo documental do Museu Campos Gerais, 
+permitindo que o mesmo, independente do suporte, seja consultado sem custos por 
+qualquer pessoa. Po r fim, acredita -se que o vigente relato possa contribuir científica e 
+academicamente para com outros e outras profissionais atuantes em espaços de 
+arquivos e centros documentais.  
+ 
+Palavras -chave  
+Museus; Documentação; Digitalização; Repositórios Digitais; R elato de experiência.  
+ 
+Introdução  
+Para iniciarmos nossa discussão sobre nosso trabalho no Laboratório 
+Multiusuário de Humanidades Digitais e Inovação (LAMUHDI) precisamos inicialmente 
+contextualizar a formação do Museu Campos Gerais em Ponta Grossa, o qual  faz 
+parte da criação do LAMUHDI, assim como abarca sua sede. No final dos anos 1940, 
+através dos intelectuais regionais se dá a criação do Centro Cultural Euclides da 
+Cunha, o qual tinha como pautas questões culturais, históricas e identitárias sobre a
+
+[p.2]
+cidade de Ponta Grossa e sobre questões nível nacional, dentre os quais os 
+integrantes eram professores, advogados, médicos, jornalistas, músicos, entre outros 
+pares participantes do espaço. No ano de 1948, os integrantes do Centro Cultural 
+Euclides da Cunha  iniciam uma campanha para a criação de um museu histórico na 
+cidade, o qual se concretizou na sede no centro da cidade de Ponta Grossa - PR, um 
+pequeno museu que focava na  arqueologia e cultura material indígena e a história 
+natural, com acervo advindos d e outras instituições museais do Brasil compartilhados 
+com os intelectuais pontagrossenses.  
+Em 1950 é criado o Museu Campos Gerais, no mesmo ano, os intelectuais 
+propuseram a mudança do museu para a Faculdade de Filosofia de Ponta Grossa 
+(FAFI) criada no m esmo ano, o espaço físico era inicialmente no Colégio Regente 
+Feijó, sem um espaço capaz de armazenar correta e adequadamente dos itens do 
+museu. No ano de 1969, a FAFI ganha um espaço próprio, mas o museu ainda não 
+possuía tal espaço particular (mesmo dad a a sua ligação com o Departamento de 
+História - DEHIS), é somente em 1983 que o museu tem seu espaço físico próprio, 
+após o prédio histórico do Fórum de Ponta Grossa ter sido repassado juridicamente 
+para a Universidade Estadual de Ponta Grossa. Esse funci onamento no antigo fórum 
+permaneceu até o ano de 2003, pois devido às necessidades urgentes devido à má 
+conservação do prédio, o museu foi realocado para o prédio do banco Itaú (antigo 
+Banestado), emprestado para UEPG. Ambas as sedes do Museu Campos Gerais  
+ficam na mesma quadra, localizada na região central da cidade de Ponta Grossa, com 
+endereço na Rua Engenheiro Schamber. Sendo a sede do antigo Fórum no número 
+654 e a sede do antigo Banco Banestado no número 686.  
+Atualmente, o Museu Campos Gerais voltou c om sua Sede Histórica, 
+(atualmente definida por esse nome) após anos no processo de restauro, o espaço 
+conta com exposições, palestras e outras atividades culturais. Mas também manteve 
+sua outra sede, definida como Sede Banestado, com a reserva técnica e a cervo do 
+museu, contando com a presença de itens variados como itens de armamento, 
+arqueologia, cultura popular, utensílios, itens de uso doméstico, itens pessoais, 
+instrumentos musicais, mídias, mobiliário, numismática e medalhística, entre outros 
+itens, além dos jornais Diário dos Campos, Jornal da Manhã, revistas e inúmeros
+
+[p.3]
+outros acervos documentais, ademais ainda conta com o local de funcionamento do 
+LAMUHDI (atuante desde 2015).  
+O LAMUHDI tem por objetivo digitalizar todo o acervo do museu de variados  
+suportes, sendo jornais regionais, com destaque para o Diário dos Campos, Jornal da 
+Manhã, ambos em processo de digitalização integral, além do Jornal de Castro, Jornal 
+de História e Diário da Manhã; acervo iconográfico variado, ressaltando aqui o Acervo 
+Uriel Nogueira dos Santos, referente ao Instituto Nacional do Mate (1962 -1967), 
+atualmente passando pelo processo de digitalização integral de toda documentação; 
+acervos Institucionais, com realce ao da Faculdade de Filosofia de Ponta Grossa 
+(FAFI); e o ac ervo bibliográfico com ênfase à própria Biblioteca do Museu. Com todo 
+o trabalho de digitalização e descrição de metadados contando com o uso de 
+softwares livres e trabalhando com as Inteligências Artificiais (IAs) em momentos 
+específicos do processo. O la boratório busca disponibilizar esse material digitalizado 
+para o público em geral, através de plataforma digital.  
+Nas seções seguintes, discutiremos um pouco de nosso processo de trabalho 
+com variados documentos e equipamentos, além da importância desses p rocessos 
+para o cuidado com o acervo documental do Museu Campos Gerais que conta com 
+mais de 20.000 itens.  
+1. O papel da digitalização como modo de preservação do acervo  
+ A digitalização1 de documentos é uma prática instaurada em diversos centros 
+museais e documentais, que possibilita a ampliação de acesso aos acervos 
+documentais de variados suportes, transformando -os em documentos digitais. Sua 
+relevância se dá a praticidade de acesso, as sim como uma maneira de preservar os 
+documentos históricos físicos, que devido às ações do tempo como por exemplo 
+decomposição química, oxidação, desbotamento de tintas, umidade, entre outros 
+fatores podem produzir a perda parcial ou total de um documento físico.  
+Segundo Arellano (2004) a preservação documental tem sido refletida não 
+somente nos formatos físicos, mas também nos formatos digitais, em consequência 
+                                                
+1 A digitalização de obras é o processo de converter documentos físicos, como livros, revistas, jornais 
+e outros materiais impressos, em formato digital. Ess a técnica permite que esses materiais sejam 
+armazenados, acessados e distribuídos de forma mais eficiente e conveniente.
+
+[p.4]
+ao aumento das produções dessa espécie, questionamentos que aparecem desde 
+quem produz esses da dos digitais assim como os detentores desses dados, desse 
+modo:  
+A conclusão a que essas iniciativas chegam é que devem ser usados padrões 
+e converterem -se os documentos nos formatos livres, para que eles sejam 
+acessados após a obsolescência dos equipament os e programas 
+informáticos em que foram criados. Usar padrões abertos permite seu estudo 
+e sua conversão para novos padrões (Arellano, 2004, p. 16).  
+ Isso reflete nossos usos no Laboratório Multiusuário de Humanidades Digitais 
+e Inovação, em nosso trabalh o, utilizamos softwares livres e de fácil acesso, assim 
+como mantemos padrões de digitalização dos documentos, produção de metadados 
+e gerenciamento desses documentos já no formato digital. Dessa maneira:  
+[...]no cenário atual, para documentos digitais te mos os documentos em si, os 
+equipamentos específicos e também o software correspondente, além, é 
+claro, do ser humano que interpreta aquele documento quando visualizado 
+em algum equipamento, como a tela de um  monitor de vídeo (Bodê, 2016, p. 
+508).  
+ É válid o considerar que além da digitalização documental possibilitar a 
+preservação e cuidado com os documentos físicos, seu papel quanto ao acesso é um 
+fator relevante para os documentos digitais, podendo ser consultados em qualquer 
+espaço, para qualquer pessoa interessada, sendo pesquisador ou não. A digitalização 
+se enquadra nos usos eletrônicos do passado, além do ingresso desses documentos 
+históricos em plataformas digitais de acesso livre e gratuito. Ou seja:  
+[...] Por meio dos sítios eletrônicos, os arquivo s se transferem para um plano 
+digital que ultrapassa o espaço físico de sua sede institucional dos arquivos 
+e localiza o lugar de memória no cyber -espaço. Assim, interrogar os usos 
+eletrônicos do passado permite discutir os sentidos contemporâneos dos 
+arquivos (Freitas, Knauss, 2009, p. 6).  
+Esses aspectos nos permitem acrescentar a discussão de que esses 
+documentos detêm  da memória, o qual as tecnologias nos permitem preservá -la, 
+questioná -la e compreender nossos sentidos pessoais através das percepções do 
+passado. O acesso aos aspectos do passado nos permitem suprir nossas carências
+
+[p.5]
+temporais, orientando -os no presente que nos possibilita refletir sobre o futuro (Rüsen, 
+2001).  
+Por fim, a organização do repositório digital é um fator influente para quem 
+acessa esses documentos, o qual deve incorporar a descrição dos principais 
+elementos dos documentos, criar as coleções de acordo com o tipo de documento, 
+além de manter um formato de acesso livre, como acentua Santos; Flores (2016, p. 
+131) “o acervo precisa m anter uma linha de diálogo com o público a fim de atender as 
+necessidades dos mais diversos usuários, bem como cumprir sua função  na 
+sociedade”. Nosso laboratório trabalha nessas concepções para que nosso acervo 
+seja acessado digitalmente a fim de promover  o compartilhamento com a sociedade.  
+2. Scanners utilizados + OCR  
+Neste momento falaremos um pouco mais da parte técnica do trabalho de 
+digitalização dentro do Laboratório Multiusuário de Humanidades Digitais e Inovação, 
+no caso sobre os equipamentos utilizad os para os processos de digitalização e de 
+OCR, entre outras palavras os scanners que possuímos no laboratório para a 
+atividade do trabalho realizado.  
+A começar, temos o Zeutschel OSC1 , um scanner fabricado na Alemanha e 
+que custa aproximadamente R$ 600.00 0,00 (seiscentos mil reais) cuja obtenção só 
+foi possível através de um edital governamental do estado do Paraná. Atualmente é o 
+equipamento mais utilizado do laboratório, e quando chegou ao LAMUHDI há cerca 
+de mais de 1 ano era o único exemplar da América  Latina.  
+Seu grande destaque se dá na facilidade de utilização, assim como o tempo 
+poupado para a realização do trabalho. Basicamente a sua tecnologia de 
+escaneamento é feita à laser, diferente do modo de escaneamento utilizado por outros 
+scanners. A “leit ura” do documento é feita através de um feixe de luz refletido por um 
+espelho que fica na parte superior do equipamento, com ângulo para passar ao longo 
+da bandeja na parte inferior, cuja qual tem a documentação apoiada em cima. A luz 
+percorre a documentaç ão horizontalmente por todo o comprimento da bandeja e em 
+tempo real a imagem da digitalização é processada no software do scanner, 
+possibilitando a conferência da digitalização em tempo real para ajustes de margem,
+
+[p.6]
+orientação, a angulação, colorização, qu alidade de imagem, entre outras inúmeras 
+opções. Com isso uma correção pode ser feita em um curto período de tempo e assim 
+já se possui o arquivo digitalizado do documento gerado em uma pasta dentro do 
+computador, escolhida e endereçada no início no proces so de trabalho da 
+digitalização em questão. Assim como o formato deste arquivo também pode ser 
+alterado no momento da geração da digitalização, a exemplo de uma imagem em 
+formato .JPG, .TIFF, .PNG, entre outros formatos de arquivo de imagem digital.  
+A poss ibilidade de realizar todos esses procedimentos ao mesmo tempo em 
+que se digitaliza o documento é o que torna esse equipamento um dos mais eficientes 
+do laboratório, por conta de sua fácil utilização para digitalizar, contando com o clique 
+de botões físico s no próprio scanner ou digitais no software para levantar e abaixar a 
+tampa de proteção para manter o documento plano para a digitalização, os botões 
+para a digitalização de fato ou para que seja refeita se houver algum problema, assim 
+substituindo o arqu ivo que havia gerado anteriormente. Assim como a facilidade para 
+realizar qualquer um dos processos no arquivo digital, que em outros equipamentos 
+seriam possíveis somente após finalizado o processo de digitalização completo em 
+primeiro lugar. Ou seja, se realiza o trabalho de digitalização e pós -tratamento de 
+edições da imagem em sequência para cada arquivo gerado, assim tendo um arquivo 
+finalizado ao final de cada nova digitalização. Evitando ter um processo de trabalho 
+separado do outro seguindo cada uma  das etapas singulares do trabalho, o que 
+poderia causar um eventual maior tempo de trabalho para cada documento a 
+depender do seu número de páginas, se houvessem erros da digitalização vistos 
+apenas no pós -tratamento se fazendo necessária uma nova digital ização, algo que já 
+é feito no mesmo instante quando se está trabalhando no Zeutschel OSC1 . 
+Este scanner também é o ideal para se realizar a digitalização de documentos 
+de maior porte, com destaque para os jornais do acervo do Museu Campos Gerais já 
+citado s anteriormente, no caso o Diário dos Campos e o Jornal da Manhã. A bandeja 
+do scanner suporta os tamanhos de cada encadernado de jornal aberto para a 
+digitalização dupla de cada duas páginas abertas ao mesmo tempo com o recorte 
+separado para o conteúdo de  cada uma, ajustável à medida de cada virada de página. 
+Assim como o sistema de compensação de volume da lombada de cada
+
+[p.7]
+documentação presente nas bandejas do scanner, que conforme a distribuição de 
+páginas do volume encadernado se apresenta de cada lado, o sistema hidráulico com 
+pistões presente internamente abaixo de cada bandeja equilibra o documento para 
+manter sua parte superior sempre nivelada com a tampa de segurança que ao se 
+fechar torna a visualização das páginas planificada para melhor digitaliza ção sem 
+curvas ou dobras na superfície do papel. Ao mesmo tempo em que não agride a 
+lombada do documento em si, visto que as bandejas se movem também 
+horizontalmente o que possibilita deixar um vão entre os lados esquerdo e direito, para 
+“encaixar” a lomba da ali e não “quebrá -la” ao descer a tampa de segurança para 
+planificar as páginas do jornal em questão.  
+Outro equipamento que possuímos no LAMUHDI é o scanner Contex IQ Flex , 
+também um excelente scanner para a digitalização de documentação em maior 
+escala , apenas com a diferença de preferencialmente serem documentos soltos ou 
+avulsos. Visto que o scanner se assemelha com um scanner de mesa, porém em uma 
+escala muito maior, sua tampa não possui uma forma de acomodar documentos mais 
+grossos do que uma folha,  ou ainda livros e encadernações com lombada. Uma vez 
+que sua digitalização é feita com técnica semelhante ao de um scanner presente em 
+impressoras, salvas medidas comparações, seu ponto focal não se estende mais 
+profundamente do que a profundidade de algu mas folhas. Portanto, ao tentar 
+digitalizar algo que ultrapasse mais do que poucos centímetros, já é perceptível o 
+desfoque no arquivo digital de imagem gerado, o que impossibilita a digitalização de 
+documentos que não possuam páginas soltas.  
+Sua vantagem se dá no fato da grande superfície para a digitalização, ficando 
+apenas um pouco atrás da superfície de digitalização do Zeutschel OSC1 , seu vidro 
+para acomodação dos documentos é consideravelmente grande o que possibilita a 
+digitalização de arquivos docum entais em papel como documentação legal e 
+institucional, assim como documentação iconográfica em diferentes formatos, 
+contanto que caibam na superfície e profundidade do equipamento. É o caso do 
+Acervo Uriel Nogueira dos Santos, referente ao Instituto Naci onal do Mate (1962 -
+1967), que possui documentação institucional, plantas arquitetônicas em maior 
+formato de papel, fotografias documentos iconográficos de diversos elementos visuais
+
+[p.8]
+em tamanhos diversos, os quais todos esses documentos estão em atual proce sso de 
+digitalização realizado em sua grande maioria no scanner Contex IQ Flex . 
+Sua qualidade, assim como de todos os scanners utilizados no laboratório, é 
+inquestionável, possibilitando a escolha de diferentes modalidades de digitalização 
+com arquivos, po r exemplo, em .PDF, .JPG, .TIFF, .PNG, entre outros. Isso tudo com 
+definição ajustável da qualidade da digitalização em DPI (“dots per inch", que significa 
+"pontos por polegada") em diferentes níveis, como por exemplo abaixo dos 300 DPI 
+até mais de 1200 DP I, tudo isso a depender da natureza documental e qual o intuito 
+daquele trabalho em específico. Assim como a qualidade do arquivo digital que resulta 
+do processo de digitalização, que também possui qualidade ajustável, algo que 
+impacta diretamente o tamanh o de cada arquivo digital de imagem, algo que também 
+depende de cada trabalho individualmente sob qual perspectiva se toma a decisão da 
+qualidade a ser mantida naquele processo, mantendo uma unidade de escolha para 
+o trabalho todo.  
+Com esse equipamento se perde a funcionalidade de edição e ajuste de 
+imagens da digitalização em tempo real, algo possível somente após o processo da 
+digitalização em um pós -tratamento, feito no momento a depender de quem está 
+realizando o processo de digitalização. Ao passo de c ada digitalização o equipamento 
+envia através da nuvem o arquivo digital para um computador atrelado a ele, contando 
+também com a possibilidade de enviar essa imagem diretamente para um Drive da 
+Google ou outros serviços de backup de arquivos em nuvem, ou ainda exportar a 
+digitalização diretamente para um pendrive conectado ao equipamento no momento 
+da digitalização.  
+Ainda outro equipamento para digitalização que o LAMUHDI possui, é o 
+Bookdrive Pro . Este equipamento em questão não se trata estritamente de um scanner 
+em si, mas funciona de forma semelhante e com diferentes possibilidades.  
+Primeiramente sua digitalização se dá de forma direta com duas câmeras 
+profissionais DSLR de lentes intercambiáveis, em específico suas Canon EOS 1000D , 
+que podem facilmente ser trocadas por câmeras novas ou ainda lentes novas de 
+melhor qualidade de captura. As câmeras ficam posicionadas em trilhos acima da 
+superfície de apoio dos documentos, o que torna ajustável a distância entre as
+
+[p.9]
+câmeras e os documentos para ab arcar diferentes tamanhos, indo de livros ou 
+documentos avulsos até o limite do tamanho de encadernados menores.  
+As vantagens do uso desse equipamento no processo do trabalho da 
+digitalização se dão no fato de suportar documentos com lombadas de forma a nã o 
+agredir o documento. Visto que sua superfície de apoio para a documentação é um 
+formato de “V” levemente inclinada, possibilita o apoio de livros, por exemplo, de forma 
+confortável e natural sem forçar a lombada e sem estragar a documentação ao longo 
+do processo de digitalização. Sua tampa de acrílico encaixa com o formato da área 
+de superfície de apoio do documento e segura um livro com as páginas abertas sem 
+problemas.  
+Sua digitalização neste caso se dá com softwares de captura de imagens, com 
+as câmera s conectadas ao computador e realizando as capturas simultâneas de cada 
+lateral da bandeja de suporte do equipamento.  
+Por mais que se perca também aqui a edição das imagens e ajuste de recortes 
+ao mesmo momento da captura, esse processo pode ser realizado posteriormente em 
+softwares próprios para isso, a exemplo do software livre que utilizamos no laboratório, 
+o ScanTailor  próprio para o tratamento de imagens provenientes de digitalização.  
+Além dos equipamentos para digitalização de documentos em suportes m ais 
+convencionais, o LAMUHDI também possui um scanner 3D, o Artec Space Spider , 
+utilizado para a digitalização dos objetos tridimensionais do acervo material do Museu 
+Campos Gerais, de tamanho pequeno à médio.  
+Esse scanner possibilita a digitalização dos o bjetos do acervo além da 
+documentação em suporte de papel, capaz de ser digitalizada com os equipamentos 
+citados anteriormente. Tal scanner captura a superfície dos objetos materiais nas três 
+dimensões que somos capazes de observar, profundidade, altura e comprimento, 
+gerando uma captura tridimensional em seu software.  
+Ao final da captura se tem um projeto em 3D daquele objeto digitalizado, o que 
+além de possibilitar a disponibilização de um objeto material e físico para acesso 
+online também abre portas par a a acessibilidade se combinado com uma impressora 
+3D por exemplo. Sendo capaz de imprimir em três dimensões o projeto de um objeto 
+digitalizado do acervo e disponibilizar tal material para contato direto com o público
+
+[p.10]
+que visita o museu, além de possibili tar a visualização através do tato para o público 
+que possui deficiência visual.  
+Por fim possuímos uma variedade de três modelos diferentes de scanners de 
+mesa, ideais para documentação menor e próximas ao tamanho de uma folha de 
+papel tamanho A4. Sendo el es, os equipamentos mais convencionais como o HP 
+Scanjet G4050 e o CanoScan Lide 300 , que nada diferem de scanners presentes, por 
+exemplo em impressoras 2 em 1 com scanners embutidos, mas que não por isso 
+significam menor qualidade, ambos também suportam q ualidade considerável para a 
+digitalização de documentos menores.  
+O scanner com maior destaque dentre esses modelos menores de mesa é o 
+Czur ET Series 18 Pro , ele possui um método diferente de digitalização assim como 
+um corpo em formato de “L” de ponta ca beça. Seu processo de digitalização se dá 
+através de uma câmera, semelhante a uma webcam com grande qualidade, 
+posicionada na parte superior do lado de dentro, com uma tela para conferência em 
+tempo real na parte superior do lado de fora do scanner.  
+Esse e quipamento possui um software onde também é possível acompanhar a 
+digitalização em tempo real e realizar ajustes mais leves como angulação e recorte do 
+conteúdo a ser digitalizado. Além de ter opção de escolha dos formatos de arquivo 
+digital para a geração  da digitalização.  
+Mas seu grande destaque e usabilidade se dá para o uso dele com 
+digitalizações realizadas em todos os outros scanners do laboratório, para a 
+realização do OCR (Optical Character Recognition, que significa reconhecimento 
+óptico de caracte res), que nada mais é do que uma tecnologia capaz de converter a 
+imagem com a presença de texto em um formato de texto legível digitalmente por 
+equipamentos eletrônicos. Em outras palavras, é reconhecer  os caracteres de letras 
+em uma imagem e tornar esse t exto selecionável. No caso do processo de trabalho 
+do LAMUHDI isso é feito com as digitalizações dos jornais, no presente momento com 
+destaque para o Diário dos Campos que está sendo digitalizado desde suas edições 
+de 1932, com o processo de OCR sendo real izado com uma taxa que varia entre 80% 
+e 95% de reconhecimento do texto presente nos arquivos dos documentos 
+digitalizados.
+
+[p.11]
+Esse trabalho é feito com as imagens geradas digitalmente com a digitalização 
+feita no scanner Zeutschel OSC1 , importadas para o sof tware do scanner Czur ET 
+Series 18 Pro  e assim se realizando o procedimento de OCR em cada uma das 
+edições separadas do jornal presentes dentro do encadernado físico a cada trimestre 
+do Diário dos Campos. Ou seja, se separa cada uma das edições diárias do jornal 
+presentes dentro de cada encadernado, com número de páginas que varia entre 4 e 
+12 folhas. E cada edição dessas recebe seu texto reconhecido através do OCR e 
+então é gerado com documento em formato .PDF deste documento.  
+Esse trabalho meticuloso poss ibilita entre tantas possibilidades, duas de maior 
+e claro destaque. Primeiramente a facilidade de busca e tempo poupado em pesquisas 
+ao documento em questão, nesse caso podem se fazer buscas por palavras -chave 
+dentro do jornal para conferir se existem res ultados para aquilo que se busca, sem a 
+necessidade de passar tanto tempo lendo o conteúdo integral do documento, como 
+teria que se fazer fisicamente. E segundamente, mais uma vez se possibilita a 
+acessibilidade dentro dessa digitalização, uma vez que além  da possibilidade de 
+buscas dentro do texto reconhecido pelo OCR, também se torna possível a leitura 
+digital em voz para esse texto presente no documento. O que por exemplo torna viável 
+e acessível a pesquisa dessa documentação direta para uma pessoa com d eficiência 
+visual ou problema de baixa visão, sem que ela dependa e necessite da ajuda de 
+alguém para ler o jornal para ela.  
+Em suma, esta é a utilização dos equipamentos presentes no LAMUHDI para 
+o processo de trabalho da digitalização. Visando além da di gitalização para preservar 
+digitalmente uma cópia da documentação física, também poder disponibilizar isso 
+para o público geral de forma online em plataforma de acesso, além criar 
+acessibilidade para isto.  
+3. Laboratório Multiusuário de Humanidades Digitais e  Inovação: Os usos 
+das IAs  
+ Além do processo da digitalização e OCR realizado com a documentação que 
+possui texto a ser reconhecido e pesquisado, também se realiza no LAMUHDI o uso 
+de ferramentas como inteligências artificiais (IAs) para auxiliar no proces so de 
+descrição documental e de metadados.
+
+[p.12]
+Ainda é um procedimento que se encontra em fases iniciais de uso, mas que 
+consiste em treinar IAs que funcionam localmente nos processadores de 
+computadores capazes de realizar esse processo, de forma possível sem  necessitar 
+de conexão com internet ou de utilizar IAs de empresas, assim também possibilitando 
+o acesso gratuito de tais ferramentas.  
+Se utilizam as IAs no laboratório para gerar descrições de imagens e fotografias 
+já digitalizadas, poupando o tempo e esf orço mecânico da tarefa quando considerada 
+em larga escala em grandes coleções. Encurtando o tempo de trabalho para 
+conferência de tais descrições para corrigir erros e aperfeiçoar o treinamento local das 
+IAs de modo a melhorar o processo exponencialmente.  
+O mesmo também se dá na realização das descrições de metadados de 
+documentações em geral, como por exemplo o número de páginas de cada edição do 
+jornal Diário dos Campos, o número da edição em questão, sua data, a direção do 
+jornal no período vigente, as manchetes das notícias presentes, uma síntese do que 
+se fala em cada notícia, o nome das personalidades citadas na edição.  
+Tudo isso são processos que estão sendo testados e aperfeiçoados atualmente 
+no LAMUHDI, considerando a inovação que carrega no própri o nome, assim como o 
+uso das IAs como ferramentas de trabalho de modo a facilitar nossa atuação, mas 
+nunca trocando o trabalho humano a depender incondicionalmente de tais 
+ferramentas, vide a conferência humana constante em todos os processos.  
+ 
+Consideraçõ es Finais  
+ Se espera com a realização deste relato de experiência de trabalho realizado 
+dentro do Laboratório Multiusuário de Humanidades Digitais e Inovação do Museu 
+Campos Gerais, auxiliar demais historiadores e profissionais que trabalham em 
+museus, ace rvos e centros de documentação, assim como pesquisadores da área em 
+geral.  
+ Demonstrando formas de realização de diferentes etapas do trabalho de 
+digitalização documental, realização de reconhecimento de caracteres de texto e uso 
+de inteligências artificia is como ferramentas de auxílio no trabalho de descrição.
+
+[p.13]
+Considerando que muito do que se tem feito ainda são pequenos passos rumo 
+a uma democratização ao acesso documental para pesquisa e consulta, visando 
+sempre o avanço e a acessibilidade da ciência co mo um todo.  
+ 
+Referências  
+ARELLANO, Miguel Angel. Preservação de documentos digitais. Ciência da 
+Informação , Brasília, v. 33, n. 2, p. 15 -27, maio/ago. 2004.  
+AVCTORIS. O que é digitalização de obras? . Disponível em:  
+https://blog.avctoris.com/glossario/o -que-e-digitalizacao -de-obras/ . Acesso em: 20 
+out. 2024.  
+BODÊ, Ernesto. Documento digital e preservação digital: algumas considerações 
+conceituais.  Revista Ibero -americana de Ciência da Informação , Brasília, v. 9, n. 2, 
+p. 503 -516, jul./dez. 2016.  
+FREITAS, Carla Regina; KNAUSS, Paulo. Usos eletrônicos  do passado: digitalização 
+de documentos e política de arquivos. CEDAP – Revista do Centro de 
+Documentação e Apoio à Pesquisa , UNESP, v. 4, n. 2, p. 3 -16, jun. 2009. ISSN 
+1808 -1967.  
+RÜSEN, Jorn. Razão histórica . Teoria da história: os fundamentos da ciênci a 
+histórica. Tradução de Estevão de Rezende Martins. Brasília: Ed. UNB, 2001.  
+SANTOS, Henrique Machado dos FLORES, Daniel. O documento arquivístico digital 
+enquanto fonte de pesquisa. Perspectivas em Ciência da Informação , Belo 
+Horizonte, v. 21, n. 4, p. 1 21-137, out./dez. 2016.

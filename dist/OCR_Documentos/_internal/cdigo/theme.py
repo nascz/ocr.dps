@@ -1,19 +1,22 @@
 """
 Tema e constantes compartilhadas para a GUI
+Paleta com gradientes suaves e cores modernas
 """
 PALETA = {
-    "fundo_escuro": "#2a2f3f",
-    "fundo_claro": "#3a3f4f",
-    "header": "#1f2330",
-    "accent": "#a78bfa",
+    "fundo_escuro": "#1a1f2e",
+    "fundo_claro": "#252d3d",
+    "header": "#0f1419",
+    "accent": "#9d84e5",
     "texto_principal": "#e8e4f3",
-    "texto_secundario": "#b8b0d0",
-    "botao_primario": "#8b5cf6",
-    "botao_secundario": "#6d28d9",
-    "botao_hover": "#a78bfa",
-    "sucesso": "#86efac",
-    "atencao": "#fbbf24",
-    "erro": "#f87171"
+    "texto_secundario": "#a8a0c0",
+    "botao_primario": "#7c5ce6",
+    "botao_secundario": "#5a3fb0",
+    "botao_hover": "#8d7aef",
+    "sucesso": "#6ecf7f",
+    "atencao": "#f5b866",
+    "erro": "#e86a6a",
+    "gradiente_start": "#1a1f2e",
+    "gradiente_end": "#252d3d",
 }
 
 def apply_customtkinter_theme(ctk):

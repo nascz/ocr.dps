@@ -26,7 +26,7 @@ class ImageSelector(ctk.CTkFrame):
         # Header with count label
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.pack(fill="x", pady=(0, 8))
-        self.label_title = ctk.CTkLabel(header, text="📸 Imagens Disponíveis", font=("Segoe UI", 14, "bold"), text_color=PALETA["accent"])
+        self.label_title = ctk.CTkLabel(header, text="📸 Imagens Disponíveis", font=("Segoe UI", 13, "bold"), text_color=PALETA["accent"])
         self.label_title.pack(side="left", anchor="w")
         self.label_count = ctk.CTkLabel(header, text="(0 selecionadas)", font=("Segoe UI", 10), text_color=PALETA["texto_secundario"])
         self.label_count.pack(side="right", anchor="e")
@@ -36,7 +36,7 @@ class ImageSelector(ctk.CTkFrame):
         self.list_frame.pack(fill="both", expand=True, pady=(0, 10))
 
         # Canvas + scrollbar
-        self.canvas = ctk.CTkCanvas(self.list_frame, bg=PALETA["fundo_escuro"], highlightthickness=0, height=350)
+        self.canvas = ctk.CTkCanvas(self.list_frame, bg=PALETA["fundo_escuro"], highlightthickness=0, height=280)
         self.scrollbar = ctk.CTkScrollbar(self.list_frame, command=self.canvas.yview)
         self.scrollable_frame = ctk.CTkFrame(self.canvas, fg_color=PALETA["fundo_escuro"])
 
@@ -50,14 +50,14 @@ class ImageSelector(ctk.CTkFrame):
         btn_frame = ctk.CTkFrame(self, fg_color="transparent")
         btn_frame.pack(fill="x", pady=(6, 0))
 
-        ctk.CTkButton(btn_frame, text="🔄 Atualizar", font=("Segoe UI", 11, "bold"), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.refresh, height=40).pack(side="left", padx=5, fill="x", expand=True)
-        ctk.CTkButton(btn_frame, text="📁 Procurar", font=("Segoe UI", 11, "bold"), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.open_folder, height=40).pack(side="left", padx=5, fill="x", expand=True)
+        ctk.CTkButton(btn_frame, text="🔄 Atualizar", font=("Segoe UI", 11, "bold"), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.refresh, height=34).pack(side="left", padx=5)
+        ctk.CTkButton(btn_frame, text="📁 Procurar", font=("Segoe UI", 11, "bold"), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.open_folder, height=34).pack(side="left", padx=5)
 
         select_btn_frame = ctk.CTkFrame(self, fg_color="transparent")
         select_btn_frame.pack(fill="x", pady=(5, 0))
 
-        ctk.CTkButton(select_btn_frame, text="✓ Selecionar Tudo", font=("Segoe UI", 10, "bold"), fg_color=PALETA["sucesso"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.select_all, height=35).pack(side="left", padx=5, fill="x", expand=True)
-        ctk.CTkButton(select_btn_frame, text="✗ Limpar Seleção", font=("Segoe UI", 10, "bold"), fg_color=PALETA["erro"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.clear_selection, height=35).pack(side="left", padx=5, fill="x", expand=True)
+        ctk.CTkButton(select_btn_frame, text="✓ Selecionar Tudo", font=("Segoe UI", 10, "bold"), fg_color=PALETA["botao_primario"], hover_color="#ffffff", text_color="#000000", command=self.select_all, height=32).pack(side="left", padx=5)
+        ctk.CTkButton(select_btn_frame, text="✗ Limpar Seleção", font=("Segoe UI", 10, "bold"), fg_color=PALETA["botao_primario"], hover_color="#ffffff", text_color="#000000", command=self.clear_selection, height=32).pack(side="left", padx=5)
 
         # Initial load
         self.refresh()
@@ -98,7 +98,7 @@ class ImageSelector(ctk.CTkFrame):
             self._update_count()
             self._notify_change()
 
-        btn = ctk.CTkButton(item_frame, text=f"{'☑' if selecionada else '☐'} {imagem}", font=("Segoe UI", 11), fg_color="transparent", hover_color=PALETA["fundo_claro"], text_color=PALETA["texto_principal"], command=lambda i=imagem, f=item_frame, b=None: None, anchor="w", height=40)
+        btn = ctk.CTkButton(item_frame, text=f"{'☑' if selecionada else '☐'} {imagem}", font=("Segoe UI", 10), fg_color="transparent", hover_color=PALETA["fundo_claro"], text_color=PALETA["texto_principal"], command=lambda i=imagem, f=item_frame, b=None: None, anchor="w", height=36)
         # we need to set the command after we have the btn reference
         btn.configure(command=lambda i=imagem, f=item_frame, b=btn: toggle(i, f, b))
         btn.pack(fill="both", expand=True, padx=10, pady=8)

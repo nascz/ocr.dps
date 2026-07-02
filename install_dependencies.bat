@@ -41,19 +41,44 @@ REM Passo 1: Instalar pacotes Python
 REM ============================================================================
 echo Passo 1/3: Instalando pacotes Python...
 echo ============================================================================
-if exist requirements.txt (
-    pip install --upgrade pip -q
-    pip install -r requirements.txt
+set REQ_FILE=requirements.txt
+if not exist %REQ_FILE% (
+    if exist txt\requirements.txt (
+        set REQ_FILE=txt\requirements.txt
+    )
+)
+
+if exist %REQ_FILE% (
+    echo Atualizando pip...
+    python -m pip install --upgrade pip -q
+    if %ERRORLEVEL% NEQ 0 (
+        color 0C
+        echo [AVISO] Nao foi possivel atualizar pip, continuando...
+        color 0A
+    )
+    
+    echo Instalando pacotes de %REQ_FILE%...
+    python -m pip install -r %REQ_FILE%
     if %ERRORLEVEL% NEQ 0 (
         color 0C
         echo [ERRO] Falha ao instalar pacotes Python
+        echo.
+        echo Diagnostico:
+        echo - Verificar se %REQ_FILE% existe
+        echo - Verificar conexao com internet
+        echo - Executar como Administrador
         pause
         exit /b 1
     )
-    echo [OK] Pacotes Python instalados com sucesso
+    echo [OK] Pacotes Python instalados com sucesso (%REQ_FILE%)
 ) else (
     color 0C
     echo [ERRO] requirements.txt nao encontrado
+    echo.
+    echo Procurou em:
+    echo - requirements.txt (raiz)
+    echo - txt\requirements.txt
+    echo.
     pause
     exit /b 1
 )
@@ -149,6 +174,9 @@ python -c "import pytesseract; print('[OK] pytesseract instalado')" 2>nul || ech
 python -c "import PIL; print('[OK] Pillow instalado')" 2>nul || echo [ERRO] Pillow nao instalado
 python -c "import cv2; print('[OK] OpenCV instalado')" 2>nul || echo [ERRO] OpenCV nao instalado
 python -c "import numpy; print('[OK] NumPy instalado')" 2>nul || echo [ERRO] NumPy nao instalado
+python -c "import pypdf; print('[OK] pypdf instalado')" 2>nul || echo [ERRO] pypdf nao instalado
+python -c "import openai; print('[OK] openai instalado')" 2>nul || echo [ERRO] openai nao instalado
+python -c "from deep_translator import GoogleTranslator; print('[OK] deep-translator instalado')" 2>nul || echo [ERRO] deep-translator nao instalado
 
 echo.
 tesseract --version >nul 2>&1

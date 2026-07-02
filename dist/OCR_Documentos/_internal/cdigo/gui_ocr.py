@@ -4,7 +4,35 @@ import os
 import threading
 import sys
 from datetime import datetime
-from ocr_funcoes import processar_imagem, criar_imagem_teste, listar_imagens
+
+# Make sure local package directory is on sys.path early, so intra-package imports work
+try:
+    pkg_dir = os.path.dirname(os.path.abspath(__file__))
+    if pkg_dir not in sys.path:
+        sys.path.insert(0, pkg_dir)
+except Exception:
+    pass
+
+# Add logging to terminal
+import logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='[%(asctime)s] %(levelname)s: %(message)s'
+)
+logger = logging.getLogger(__name__)
+
+try:
+    from cdigo.ocr_funcoes import processar_imagem, criar_imagem_teste, listar_imagens
+except Exception:
+    from ocr_funcoes import processar_imagem, criar_imagem_teste, listar_imagens
+
+# Ensure local package modules can be imported even when running as a package
+try:
+    pkg_dir = os.path.dirname(os.path.abspath(__file__))
+    if pkg_dir not in sys.path:
+        sys.path.insert(0, pkg_dir)
+except Exception:
+    pass
 
 try:
     from cdigo.config import load_config, save_config
@@ -28,8 +56,21 @@ class OCRguiModerna:
     def __init__(self, root):
         self.root = root
         self.root.title("🎯 Sistema OCR - Processamento de Documentos")
-        self.root.geometry("1100x750")
-        self.root.minsize(900, 600)
+        # Slightly smaller default for more compact windows and better scaling on smaller screens
+        self.root.geometry("1000x640")
+        self.root.minsize(850, 520)
+        # Center the window for better UX
+        try:
+            self.root.update_idletasks()
+            screen_width = self.root.winfo_screenwidth()
+            screen_height = self.root.winfo_screenheight()
+            win_w = 1000
+            win_h = 640
+            x = (screen_width // 2) - (win_w // 2)
+            y = (screen_height // 2) - (win_h // 2)
+            self.root.geometry(f"{win_w}x{win_h}+{x}+{y}")
+        except Exception:
+            pass
         
         self.imagens_dir, self.resultados_dir = self._resolve_paths()
         os.makedirs(self.imagens_dir, exist_ok=True)
@@ -74,7 +115,7 @@ class OCRguiModerna:
         title_label = ctk.CTkLabel(
             header,
             text="📄 SISTEMA OCR",
-            font=("Segoe UI", 32, "bold"),
+            font=("Segoe UI", 26, "bold"),
             text_color=PALETA["accent"]
         )
         title_label.pack(pady=15)
@@ -82,7 +123,7 @@ class OCRguiModerna:
         subtitle_label = ctk.CTkLabel(
             header,
             text="Processamento Inteligente de Documentos",
-            font=("Segoe UI", 13),
+            font=("Segoe UI", 12),
             text_color=PALETA["texto_secundario"]
         )
         subtitle_label.pack()
@@ -116,12 +157,13 @@ class OCRguiModerna:
             btn = ctk.CTkButton(
                 tab_buttons_frame,
                 text=label,
-                font=("Segoe UI", 12, "bold"),
+                font=("Segoe UI", 11, "bold"),
                 fg_color=PALETA["botao_primario"],
                 hover_color=PALETA["botao_hover"],
                 text_color=PALETA["texto_principal"],
                 command=lambda t=tab_name: self.mudar_aba(t),
-                height=45
+                height=38,
+                width=150
             )
             btn.pack(side="left", padx=5, pady=5)
         
@@ -156,12 +198,17 @@ class OCRguiModerna:
     
     def criar_aba_processar(self):
         """Aba para processar imagens"""
-        # Divisão esquerda e direita
+        # Divisão esquerda e direita — grid para responsividade
         left_frame = ctk.CTkFrame(self.content_frame, fg_color=PALETA["fundo_claro"])
-        left_frame.pack(side="left", fill="both", expand=True, padx=15, pady=15)
-        
         right_frame = ctk.CTkFrame(self.content_frame, fg_color=PALETA["fundo_claro"])
-        right_frame.pack(side="right", fill="both", expand=True, padx=15, pady=15)
+
+        # Configure grid layout to make left/right scale proportionally
+        self.content_frame.grid_rowconfigure(0, weight=1)
+        self.content_frame.grid_columnconfigure(0, weight=4)
+        self.content_frame.grid_columnconfigure(1, weight=6)
+
+        left_frame.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
+        right_frame.grid(row=0, column=1, sticky="nsew", padx=10, pady=10)
         
         # === LEFT SIDE === (delegado para ImageSelector)
         # Cabeçalho simples — o selector cria sua própria listagem e botões
@@ -195,26 +242,58 @@ class OCRguiModerna:
         paths_frame = ctk.CTkFrame(left_frame, fg_color="transparent")
         paths_frame.pack(fill="x", pady=(8, 6))
 
-        self.label_path_images = ctk.CTkLabel(paths_frame, text=f"Imagens: {self.imagens_dir}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
+        # Extrair só o nome da pasta
+        img_folder_name = os.path.basename(self.imagens_dir)
+
+        self.label_path_images = ctk.CTkLabel(paths_frame, text=f"📂 Imagens: {img_folder_name}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
         self.label_path_images.pack(side="left", anchor="w")
         ctk.CTkButton(paths_frame, text="Alterar Imagens", font=("Segoe UI", 9), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.choose_images_folder, height=28, width=140).pack(side="right", padx=4)
 
         paths_frame2 = ctk.CTkFrame(left_frame, fg_color="transparent")
         paths_frame2.pack(fill="x")
-        self.label_path_results = ctk.CTkLabel(paths_frame2, text=f"Resultados: {self.resultados_dir}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
+        # Extrair só o nome da pasta
+        res_folder_name = os.path.basename(self.resultados_dir)
+        self.label_path_results = ctk.CTkLabel(paths_frame2, text=f"📂 Resultados: {res_folder_name}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
         self.label_path_results.pack(side="left", anchor="w")
         ctk.CTkButton(paths_frame2, text="Alterar Resultados", font=("Segoe UI", 9), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.choose_results_folder, height=28, width=140).pack(side="right", padx=4)
         
         # === RIGHT SIDE === (delegado ao ProcessingPanel)
         try:
-            self.processing_panel = ProcessingPanel(right_frame, self.imagens_dir, self.resultados_dir, processar_imagem, listar_imagens, self.gerenciador, get_selected_fn=lambda: self.selector.get_selected())
-            self.processing_panel.pack(fill="both", expand=True)
-        except Exception:
-            # Fallback: criar área de texto mínima
-            title_right = ctk.CTkLabel(right_frame, text="✅ Resultado da Extração", font=("Segoe UI", 14, "bold"), text_color=PALETA["accent"])
-            title_right.pack(anchor="w", pady=(0, 10))
-            self.texto_resultado = scrolledtext.ScrolledText(right_frame, font=("Courier New", 10), bg=PALETA["fundo_escuro"], fg=PALETA["sucesso"], insertbackground=PALETA["accent"])
-            self.texto_resultado.pack(fill="both", expand=True, pady=(0, 10))
+            self.processing_panel = ProcessingPanel(
+                right_frame, 
+                self.imagens_dir, 
+                self.resultados_dir, 
+                processar_imagem, 
+                listar_imagens, 
+                self.gerenciador, 
+                get_selected_fn=lambda: self.selector.get_selected()
+            )
+            self.processing_panel.pack(fill="both", expand=True, pady=(0, 10))
+        except Exception as e:
+            print(f"[ERRO] ProcessingPanel não carregou: {e}")
+            # Fallback: criar área de texto MENOR
+            title_right = ctk.CTkLabel(
+                right_frame, 
+                text="✅ Resultado da Extração", 
+                font=("Segoe UI", 12, "bold"),  # ← MENOR (era 14)
+                text_color=PALETA["accent"]
+            )
+            title_right.pack(anchor="w", pady=(0, 8))
+            
+            # Frame para altura máxima
+            texto_frame = ctk.CTkFrame(right_frame, fg_color=PALETA["fundo_escuro"])
+            texto_frame.pack(fill="both", expand=True, pady=(0, 10))
+            texto_frame.configure(height=250)  # ← MÁXIMO 250px
+            
+            self.texto_resultado = scrolledtext.ScrolledText(
+                texto_frame, 
+                font=("Courier New", 9),  # ← MENOR (era 10)
+                bg=PALETA["fundo_escuro"], 
+                fg=PALETA["sucesso"], 
+                insertbackground=PALETA["accent"],
+                height=12  # ← MÁXIMO 12 linhas
+            )
+            self.texto_resultado.pack(fill="both", expand=True)
         
         # Atualizar lista
         self.atualizar_lista_imagens()
@@ -227,7 +306,8 @@ class OCRguiModerna:
                 self.imagens_dir = os.path.abspath(pasta)
                 os.makedirs(self.imagens_dir, exist_ok=True)
                 # atualizar label
-                self.label_path_images.configure(text=f"Imagens: {self.imagens_dir}")
+                img_folder_name = os.path.basename(self.imagens_dir)
+                self.label_path_images.configure(text=f"📂 Imagens: {img_folder_name}")
                 # atualizar selector
                 if hasattr(self, 'selector') and self.selector is not None:
                     try:
@@ -257,7 +337,8 @@ class OCRguiModerna:
                 self.resultados_dir = os.path.abspath(pasta)
                 os.makedirs(self.resultados_dir, exist_ok=True)
                 # atualizar label
-                self.label_path_results.configure(text=f"Resultados: {self.resultados_dir}")
+                res_folder_name = os.path.basename(self.resultados_dir)
+                self.label_path_results.configure(text=f"📂 Resultados: {res_folder_name}")
                 # atualizar gerenciador (recria o arquivo de histórico no novo local)
                 try:
                     self.gerenciador = GerenciadorDocumentos(self.resultados_dir)
@@ -489,6 +570,7 @@ class OCRguiModerna:
 
         # minimal fallback processing (kept for compatibility)
         try:
+            logger.info(f"[GUI] Processando {len(selecionadas)} imagem(ns): {selecionadas}")
             self.texto_resultado.delete("1.0", "end")
             self.texto_resultado.insert("end", f"⏳ Processando {len(selecionadas)} imagem(ns)...\n\n")
             self.root.update()
@@ -525,6 +607,7 @@ class OCRguiModerna:
             if not imagens:
                 messagebox.showwarning("Aviso", "Nenhuma imagem encontrada!")
                 return
+            logger.info(f"[GUI] Processando TODAS as {len(imagens)} imagens")
             self.texto_resultado.delete("1.0", "end")
             for img in imagens:
                 self.texto_resultado.insert("end", f"🔄 {img}...\n")
@@ -547,6 +630,7 @@ class OCRguiModerna:
     def criar_teste(self):
         """Cria imagem de teste"""
         try:
+            logger.info("[GUI] Criando imagem de teste...")
             criar_imagem_teste()
             self.atualizar_lista_imagens()
             messagebox.showinfo("Sucesso", "✨ Imagem de teste criada!")

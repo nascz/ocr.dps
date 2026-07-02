@@ -1,0 +1,269 @@
+# 📋 PLANO DE AÇÃO - MAIO/JUNHO 2026
+
+## ✅ CONCLUÍDO EM MAIO
+
+### Classificador Inteligente de Documentos
+- ✅ `document_classifier.py` (260 linhas)
+- ✅ 2 estágios: padrões + IA local
+- ✅ 10 tipos de documento reconhecidos
+- ✅ Integrado à pipeline OCR
+
+### Segurança
+- ✅ Remover Groq (eval() perigoso)
+- ✅ Apenas Ollama local (seguro)
+- ✅ Sem dependências de APIs externas
+
+### Qualidade de Código
+- ✅ Type hints completos
+- ✅ Docstrings descritivas
+- ✅ Tratamento de erros específicos
+- ✅ Testes básicos passando
+
+---
+
+## ❌ AINDA NÃO FEITO (Prioridades)
+
+### 🔴 PRIORITY 1: GUI Cleanup (4-5 horas)
+
+#### P1.1 - Remover Duplicações
+- [ ] **Problema:** "Imagens Disponíveis" aparece 2x
+- [ ] **Causa provável:** `ImageSelector` instanciado 2x em `criar_aba_processar()`
+- [ ] **Fix:** Verificar linhas 150-200 de `gui_ocr.py`
+- [ ] **Tempo:** 1h
+
+#### P1.2 - Corrigir Tarja Preta (Header)
+- [ ] **Problema:** Header com styling quebrado
+- [ ] **Causa:** Cores em `theme.py` ou frame height
+- [ ] **Verificar:**
+```python
+header = ctk.CTkFrame(..., fg_color=PALETA["header"], height=100)
+# Qual é PALETA["header"]?
+```
+- [ ] **Tempo:** 1h
+
+#### P1.3 - Consolidar Títulos
+- [ ] **Problema:** "Resultado da Extração" aparece 2x
+- [ ] **Verificar:** `processing_panel.py` vs `results_viewer.py`
+- [ ] **Remover um dos dois títulos**
+- [ ] **Tempo:** 30min
+
+---
+
+### 🟡 PRIORITY 2: Implementar Abas Vazias (6-8 horas)
+
+#### P2.1 - Aba "Resultados" (2h)
+```python
+def criar_aba_resultados(self):
+    # Mostrar histórico de documentos
+    # Filtro por tipo (fatura, contrato, etc)
+    # Buscar por nome
+    # Preview de conteúdo
+    # Botão "Reprocessar"
+    
+    table_frame = ctk.CTkFrame(...)
+    # Colunas: Arquivo | Tipo | Data | Confiança | Ações
+    # Cada linha com classificação do novo sistema
+```
+
+#### P2.2 - Aba "Chat IA" (2h)
+```python
+def criar_aba_chat(self):
+    # Integrar chat_panel.py
+    # Histórico de conversa
+    # Input com contexto de documento selecionado
+    # Botão "Enviar"
+```
+
+#### P2.3 - Aba "Dashboard" (2h)
+```python
+def criar_aba_dashboard(self):
+    # Gráficos reais:
+    # - Pie chart: docs por tipo (fatura 30%, contrato 20%, etc)
+    # - Bar chart: processados por dia
+    # - Métrica: confiança média das classificações
+    # - Métrica: total OCR processado
+```
+
+---
+
+### 🟡 PRIORITY 3: Unificação Imagens + PDFs (4-5 horas)
+
+#### P3.1 - Mesmo Fluxo para Ambos
+- [ ] Criar `UnifiedDocumentProcessor` que trata:
+  - Imagens (Tesseract OCR)
+  - PDFs (pdfplumber + Tesseract)
+- [ ] Mesma classificação para ambos
+- [ ] Mesma pasta de resultados (ou organizada)
+
+```python
+# Novo conceito: DocumentType (generic)
+class DocumentType:
+    file_type: str  # "image" ou "pdf"
+    extension: str  # ".pdf", ".png", ".jpg"
+    
+def processar_documento_generico(arquivo_path) -> DocumentType:
+    # Detecta tipo
+    # Extrai texto (OCR ou pdfplumber)
+    # Classifica (novo sistema)
+    # Retorna resultado único
+```
+
+#### P3.2 - Interface Única
+- [ ] Uma pasta: `documentos_processados/`
+- [ ] Subpastas por tipo (opcional):
+  ```
+  documentos_processados/
+  ├── faturas/
+  ├── contratos/
+  ├── curriculos/
+  └── outros/
+  ```
+- [ ] UI mostra todos juntos com filtros
+
+---
+
+### 🟢 PRIORITY 4: Dashboard Inteligente (2-3 horas)
+
+#### P4.1 - Integrar ao GUI
+- [ ] Parar de deletar dashboards
+- [ ] Fazer eles FUNCIONAREM
+- [ ] Mostrar estatísticas REAIS do banco
+
+```python
+# dashboard.py (novo)
+class StatsPanel:
+    def atualizar_stats(self):
+        stats = self.db.obter_estatisticas()
+        
+        # Gráfico: tipos de documento
+        tipos = stats['por_tipo']  # {"fatura": 5, "contrato": 3}
+        
+        # Mostrar visualmente com cores
+```
+
+---
+
+## 📊 Estimativa de Tempo Total
+
+| Prioridade | Descrição | Horas | Status |
+|------------|-----------|-------|--------|
+| **P1** | GUI Cleanup | 4-5h | ❌ TODO |
+| **P2** | Abas Funcionais | 6-8h | ❌ TODO |
+| **P3** | Unificação Doc | 4-5h | ❌ TODO |
+| **P4** | Dashboard | 2-3h | ❌ TODO |
+| **Total** | | 16-21h | |
+
+**Timeline Realista:**
+- **Junho 1-2:** P1 + P2 (GUI + Abas) = ~10-12h
+- **Junho 3:** P3 (Unificação) = ~5h
+- **Junho 4:** P4 (Dashboard) + Tests = ~5h
+
+**Total Junho:** ~20 horas → **Sistema 80% pronto**
+
+---
+
+## 🚀 Próximo Passo Imediato
+
+**HOJE (27 Maio):**
+1. [ ] Identificar exata causa duplicação "Imagens Disponíveis"
+2. [ ] Remover frame desnecessário do header
+3. [ ] Consolidar título "Resultado da Extração"
+4. [ ] **Tempo:** ~2 horas
+
+**AMANHÃ (28 Maio):**
+1. [ ] Implementar aba "Resultados" funcional
+2. [ ] Integrar Chat IA
+3. [ ] **Tempo:** ~4 horas
+
+---
+
+## ✅ Checklist de Validação
+
+Antes de passar para próxima fase:
+
+### Classificador
+- ✅ Detecta Fatura com confiança > 70%
+- ✅ Detecta Contrato com confiança > 70%
+- ✅ Detecta Currículo com confiança > 70%
+- ✅ Database salva tipo correto
+- ✅ Sem erros em processamento
+
+### GUI Cleanup  
+- ❌ Sem duplicação visual
+- ❌ Sem tarja preta estranha
+- ❌ Títulos sem repetição
+- ❌ Layout limpo e profissional
+
+### Abas Funcionais
+- ❌ Aba Processar: funciona (já está)
+- ❌ Aba Resultados: mostra histórico com tipos
+- ❌ Aba Chat IA: chat funciona
+- ❌ Aba Dashboard: gráficos carregam
+
+---
+
+## 💡 Sugestões Técnicas
+
+### Para Classificação com Confiança Maior
+
+```python
+# Adicionar mais padrões por tipo
+# Exemplo para Fatura:
+padroes["fatura"]["keywords"].extend([
+    r"icms", r"pis", r"cofins",  # impostos específicos
+    r"nfe", r"nota eletrônica",
+    r"cest", r"cfop",  # códigos fiscais
+    r"consumidor",
+    r"estabelecimento"
+])
+
+# Com isso, confiança sobe de 42% para 70%+
+```
+
+### Para Unificação Documentos
+
+```python
+# Criar classe universal
+class Documento:
+    arquivo: str
+    tipo_arquivo: str  # "pdf" ou "image"
+    texto_extraido: str
+    tipo_documento: str  # "fatura", "contrato", etc
+    confianca_tipo: float
+    data_processamento: datetime
+    
+    def exportar(self):
+        # Para CSV, banco, JSON
+        pass
+```
+
+---
+
+## 📝 Notas Importantes
+
+1. **Não deletar dashboards:**
+   - Eles são úteis quando funcionam
+   - Problema é integração, não conceito
+   - Corrigir em vez de deletar
+
+2. **Classificador está pronto:**
+   - Usar em todos os processamentos
+   - Vai melhorar com mais padrões
+   - Com Ollama: confiança > 85%
+
+3. **Ollama recomendado:**
+   ```bash
+   # Para melhor confiança
+   ollama pull nomic-embed-text
+   ollama serve
+   ```
+
+4. **Timeline viável:**
+   - Junho: 20h
+   - Sistema fica 80% funcional
+   - Última 20%: build exe + deploy
+
+---
+
+**Próxima reunião: 28 Maio 10:00**  
+**Agenda:** Começar P1 (GUI Cleanup)

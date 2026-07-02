@@ -1,0 +1,21 @@
+{
+  "sessao_id": "export_test_001",
+  "info": {
+    "sessao_id": "export_test_001",
+    "criada_em": "2026-04-09 19:15:10",
+    "ultima_atualizacao": "2026-04-09 19:15:10",
+    "titulo": null,
+    "contexto": null,
+    "total_mensagens": 2
+  },
+  "mensagens": [
+    {
+      "role": "user",
+      "content": "Qual é o sentido da vida?"
+    },
+    {
+      "role": "assistant",
+      "content": "O sentido da vida é 42! 😄"
+    }
+  ]
+}

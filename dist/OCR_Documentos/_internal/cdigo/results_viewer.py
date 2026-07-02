@@ -15,8 +15,8 @@ class ResultsViewer(ctk.CTkFrame):
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", pady=(0, 8))
-        ctk.CTkLabel(top, text="📂 Resultados Processados", font=("Segoe UI", 14, "bold"), text_color=PALETA["accent"]).pack(side="left")
-        ctk.CTkButton(top, text="🔄 Atualizar", font=("Segoe UI", 10), command=self.refresh, fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=30).pack(side="right")
+        ctk.CTkLabel(top, text="📂 Resultados Processados", font=("Segoe UI", 13, "bold"), text_color=PALETA["accent"]).pack(side="left")
+        ctk.CTkButton(top, text="🔄 Atualizar", font=("Segoe UI", 10), command=self.refresh, fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=28).pack(side="right")
 
         body = ctk.CTkFrame(self, fg_color=PALETA["fundo_claro"])
         body.pack(fill="both", expand=True)
@@ -42,19 +42,24 @@ class ResultsViewer(ctk.CTkFrame):
             bd=0,
             exportselection=False,
         )
+        # Apply a readable font and smaller size for compact UI
+        try:
+            self.listbox.config(font=("Segoe UI", 10))
+        except Exception:
+            pass
         self.scrollbar.config(command=self.listbox.yview)
         self.scrollbar.pack(side="right", fill="y")
         self.listbox.pack(side="left", fill="both", expand=True)
         self.listbox.bind('<<ListboxSelect>>', lambda e: self.on_select())
 
-        self.preview = scrolledtext.ScrolledText(right, font=("Courier New", 10), bg=PALETA["fundo_escuro"], fg=PALETA["texto_principal"], insertbackground=PALETA["accent"])
+        self.preview = scrolledtext.ScrolledText(right, font=("Consolas", 10), bg=PALETA["fundo_escuro"], fg=PALETA["texto_principal"], insertbackground=PALETA["accent"], height=14)
         self.preview.pack(fill="both", expand=True)
 
         btns = ctk.CTkFrame(right, fg_color="transparent")
         btns.pack(fill="x", pady=(8, 0))
-        ctk.CTkButton(btns, text="Abrir Pasta", command=self.open_folder, fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=36).pack(side="left", padx=6)
-        ctk.CTkButton(btns, text="Remover Selecionados", command=self.remove_selected, fg_color=PALETA["erro"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=36).pack(side="right", padx=6)
-        ctk.CTkButton(btns, text="Pré-visualizar", command=self.preview_selected, fg_color=PALETA["botao_secundario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=36).pack(side="right", padx=6)
+        ctk.CTkButton(btns, text="Abrir Pasta", command=self.open_folder, fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=32).pack(side="left", padx=6)
+        ctk.CTkButton(btns, text="Remover Selecionados", command=self.remove_selected, fg_color=PALETA["erro"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=32).pack(side="right", padx=6)
+        ctk.CTkButton(btns, text="Pré-visualizar", command=self.preview_selected, fg_color=PALETA["botao_secundario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=32).pack(side="right", padx=6)
 
         self.refresh()
 

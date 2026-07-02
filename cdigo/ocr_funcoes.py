@@ -1,11 +1,18 @@
-# ocr_funcoes.py - Funções de processamento OCR
+"""
+Funções de processamento OCR e pré-processamento de imagens.
+
+Utiliza:
+  - Tesseract OCR para extração de texto
+  - OpenCV para pré-processamento
+  - Pillow para manipulação de imagens
+"""
 import pytesseract
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
 import os
 import cv2
 import numpy as np
 
-from tesseract_config import apply_to_environment
+from .tesseract_config import apply_to_environment
 
 # Ensure we have consistent TESSDATA_PREFIX and pytesseract settings across modules
 apply_to_environment()
@@ -47,7 +54,7 @@ def processar_imagem(nome_arquivo, imagens_dir):
         print(f"✅ Concluído: {nome_arquivo}")
         return texto.strip()
         
-    except Exception as e:
+    except (IOError, OSError, ValueError) as e:
         print(f"❌ Erro ao processar {nome_arquivo}: {e}")
         return None
 
@@ -71,7 +78,7 @@ def preprocessar_imagem(caminho_imagem):
                 pil = ImageOps.autocontrast(pil, cutoff=2)
                 pil = pil.filter(ImageFilter.SHARPEN)
                 return pil
-            except Exception as e:
+            except (IOError, OSError, ValueError) as e:
                 print(f"⚠️ PIL também falhou: {e}")
                 return None
 
@@ -86,7 +93,7 @@ def preprocessar_imagem(caminho_imagem):
 
         return pil
         
-    except Exception as e:
+    except (IOError, OSError, ValueError, AttributeError) as e:
         print(f"⚠️ Erro fatal no pré-processamento: {e}")
         return None
 
@@ -110,7 +117,7 @@ def criar_imagem_teste():
             try:
                 fonte = ImageFont.truetype(fpath, 36)
                 break
-            except Exception:
+            except (IOError, OSError):
                 fonte = None
         if fonte is None:
             fonte = ImageFont.load_default()
@@ -144,7 +151,7 @@ Projeto de Estagio em Ciencia da Computacao."""
         img.save(caminho_salvar, 'PNG', dpi=(300, 300))
         return True
         
-    except Exception as e:
+    except (IOError, OSError, ValueError) as e:
         print(f"❌ Erro ao criar imagem teste: {e}")
         return False
 
@@ -159,7 +166,7 @@ def listar_imagens(imagens_dir):
         for arquivo in os.listdir(imagens_dir):
             if any(arquivo.lower().endswith(ext) for ext in extensoes):
                 imagens.append(arquivo)
-    except Exception as e:
+    except (IOError, OSError) as e:
         print(f"❌ Erro ao listar imagens: {e}")
     
     return imagens
@@ -172,5 +179,152 @@ def extrair_texto_simples(caminho_imagem):
         imagem = Image.open(caminho_imagem)
         texto = pytesseract.image_to_string(imagem, lang='por')
         return texto.strip()
-    except Exception as e:
+    except (IOError, OSError, ValueError) as e:
         return f"Erro: {e}"
+
+def listar_documentos(pasta_caminho):
+    """
+    Lista todos os documentos (imagens e PDFs) em uma pasta
+    
+    Args:
+        pasta_caminho: caminho da pasta
+    
+    Returns:
+        tuple: (imagens_list, pdfs_list)
+    """
+    extensoes_imagem = ['.jpg', '.jpeg', '.png', '.bmp', '.tiff']
+    extensoes_pdf = ['.pdf']
+    imagens = []
+    pdfs = []
+    
+    try:
+        if not os.path.isdir(pasta_caminho):
+            print(f"❌ Pasta não encontrada: {pasta_caminho}")
+            return [], []
+        
+        for arquivo in os.listdir(pasta_caminho):
+            caminho_completo = os.path.join(pasta_caminho, arquivo)
+            
+            # Pular diretórios
+            if os.path.isdir(caminho_completo):
+                continue
+            
+            # Pular arquivos vazios
+            if os.path.getsize(caminho_completo) == 0:
+                continue
+            
+            # Verificar extensão
+            if any(arquivo.lower().endswith(ext) for ext in extensoes_imagem):
+                imagens.append(arquivo)
+            elif any(arquivo.lower().endswith(ext) for ext in extensoes_pdf):
+                pdfs.append(arquivo)
+    
+    except (IOError, OSError) as e:
+        print(f"❌ Erro ao listar documentos: {e}")
+    
+    return sorted(imagens), sorted(pdfs)
+
+def processar_pasta(pasta_caminho, resultados_dir, callback_progresso=None):
+    """
+    Processa todos os documentos (imagens e PDFs) de uma pasta
+    
+    Args:
+        pasta_caminho: caminho da pasta com documentos
+        resultados_dir: diretório para salvar resultados
+        callback_progresso: function(total, processados, arquivo_atual) para atualizar interface
+    
+    Returns:
+        dict: {
+            'sucesso': lista de (arquivo, texto),
+            'erro': lista de (arquivo, mensagem_erro),
+            'total': total de documentos
+        }
+    """
+    resultados = {
+        'sucesso': [],
+        'erro': [],
+        'total': 0
+    }
+    
+    try:
+        # Importar função de PDF aqui para evitar imports circulares
+        from .pdf_tools import extract_pdf_text
+    except (ImportError, ModuleNotFoundError):
+        try:
+            from pdf_tools import extract_pdf_text
+        except (ImportError, ModuleNotFoundError):
+            extract_pdf_text = None
+    
+    # Listar documentos
+    imagens, pdfs = listar_documentos(pasta_caminho)
+    total_docs = len(imagens) + len(pdfs)
+    resultados['total'] = total_docs
+    
+    if total_docs == 0:
+        print("⚠️ Nenhum documento encontrado na pasta")
+        return resultados
+    
+    processados = 0
+    
+    # Processar imagens
+    for nome_arquivo in imagens:
+        try:
+            if callback_progresso:
+                callback_progresso(total_docs, processados, nome_arquivo)
+            
+            caminho_completo = os.path.join(pasta_caminho, nome_arquivo)
+            print(f"🔄 Processando imagem: {nome_arquivo}")
+            
+            # Pré-processamento da imagem
+            imagem_processada = preprocessar_imagem(caminho_completo)
+            
+            if imagem_processada is None:
+                resultados['erro'].append((nome_arquivo, "Não foi possível processar a imagem"))
+                processados += 1
+                continue
+            
+            # Extrair texto
+            config = '--oem 3 --psm 3 -l por'
+            texto = pytesseract.image_to_string(imagem_processada, config=config)
+            
+            if texto.strip():
+                resultados['sucesso'].append((nome_arquivo, texto.strip()))
+                print(f"✅ Imagem concluída: {nome_arquivo}")
+            else:
+                resultados['erro'].append((nome_arquivo, "Nenhum texto detectado"))
+            
+            processados += 1
+            
+        except (IOError, OSError, ValueError) as e:
+            resultados['erro'].append((nome_arquivo, str(e)))
+            processados += 1
+    
+    # Processar PDFs
+    if extract_pdf_text:
+        for nome_arquivo in pdfs:
+            try:
+                if callback_progresso:
+                    callback_progresso(total_docs, processados, nome_arquivo)
+                
+                caminho_completo = os.path.join(pasta_caminho, nome_arquivo)
+                print(f"🔄 Processando PDF: {nome_arquivo}")
+                
+                texto = extract_pdf_text(caminho_completo)
+                
+                if texto and texto.strip():
+                    resultados['sucesso'].append((nome_arquivo, texto.strip()))
+                    print(f"✅ PDF concluído: {nome_arquivo}")
+                else:
+                    resultados['erro'].append((nome_arquivo, "Nenhum texto extraído do PDF"))
+                
+                processados += 1
+                
+            except (IOError, OSError, ValueError) as e:
+                resultados['erro'].append((nome_arquivo, str(e)))
+                processados += 1
+    else:
+        print("⚠️ pypdf não disponível, PDFs não serão processados")
+        for nome_arquivo in pdfs:
+            resultados['erro'].append((nome_arquivo, "pypdf não disponível"))
+    
+    return resultados

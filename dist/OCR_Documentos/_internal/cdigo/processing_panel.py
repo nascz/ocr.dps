@@ -8,7 +8,7 @@ API:
 import os
 import threading
 import customtkinter as ctk
-from tkinter import scrolledtext, messagebox
+from tkinter import scrolledtext, messagebox, filedialog
 try:
     from cdigo.theme import PALETA
 except Exception:
@@ -26,17 +26,19 @@ class ProcessingPanel(ctk.CTkFrame):
         self.get_selected_fn = get_selected_fn
         self.parent = parent
 
-        title_right = ctk.CTkLabel(self, text="✅ Resultado da Extração", font=("Segoe UI", 14, "bold"), text_color=PALETA["accent"])
+        title_right = ctk.CTkLabel(self, text="✅ Resultado da Extração", font=("Segoe UI", 12, "bold"), text_color=PALETA["accent"])
         title_right.pack(anchor="w", pady=(0, 10))
 
-        self.texto_resultado = scrolledtext.ScrolledText(self, font=("Courier New", 10), bg=PALETA["fundo_escuro"], fg=PALETA["sucesso"], insertbackground=PALETA["accent"])
+        # Slightly smaller detector area: compact font and reasonable height
+        self.texto_resultado = scrolledtext.ScrolledText(self, font=("Consolas", 10), height=12, bg=PALETA["fundo_escuro"], fg=PALETA["sucesso"], insertbackground=PALETA["accent"])
         self.texto_resultado.pack(fill="both", expand=True, pady=(0, 10))
 
         process_btn_frame = ctk.CTkFrame(self, fg_color="transparent")
         process_btn_frame.pack(fill="x")
 
-        ctk.CTkButton(process_btn_frame, text="▶️ Processar Selecionadas", font=("Segoe UI", 11, "bold"), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.process_selected, height=40).pack(side="left", padx=5, fill="x", expand=True)
-        ctk.CTkButton(process_btn_frame, text="⚡ Processar Tudo", font=("Segoe UI", 11, "bold"), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.process_all, height=40).pack(side="left", padx=5, fill="x", expand=True)
+        ctk.CTkButton(process_btn_frame, text="▶️ Processar Selecionadas", font=("Segoe UI", 10, "bold"), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.process_selected, height=34).pack(side="left", padx=5, fill="x", expand=True)
+        ctk.CTkButton(process_btn_frame, text="⚡ Processar Tudo", font=("Segoe UI", 10, "bold"), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.process_all, height=34).pack(side="left", padx=5, fill="x", expand=True)
+        ctk.CTkButton(process_btn_frame, text="📄 PDF → TXT/Trad", font=("Segoe UI", 10, "bold"), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.process_pdf_dialog, height=34).pack(side="left", padx=5, fill="x", expand=True)
 
     def _save_text(self, imagem, texto):
         nome_salvar = imagem.split('.')[0] + "_texto.txt"
@@ -134,6 +136,35 @@ class ProcessingPanel(ctk.CTkFrame):
         self._append("\n" + '='*50 + "\n")
         self._append(f"📊 RESUMO: {processadas} processadas, {erros} erros\n")
         messagebox.showinfo("Sucesso", "⚡ Processamento concluído!")
+
+    def process_pdf_dialog(self):
+        """Permite escolher um PDF, extrair texto e opcionalmente traduzir."""
+        pdf_path = filedialog.askopenfilename(filetypes=[("PDF", "*.pdf")])
+        if not pdf_path:
+            return
+
+        traduzir = messagebox.askyesno("Traduzir PDF", "Deseja traduzir o texto para português (pt)?")
+        target_lang = "pt" if traduzir else None
+
+        try:
+            try:
+                from cdigo.pdf_tools import process_pdf
+            except Exception:
+                from pdf_tools import process_pdf
+
+            texto_path, traducao_path = process_pdf(pdf_path, self.resultados_dir, target_lang=target_lang)
+
+            # Exibir resumo
+            self.texto_resultado.delete("1.0", "end")
+            with open(texto_path, "r", encoding="utf-8") as f:
+                self.texto_resultado.insert("end", f.read())
+
+            msg_parts = [f"✅ Texto salvo em: {texto_path}"]
+            if traducao_path:
+                msg_parts.append(f"✅ Tradução salva em: {traducao_path}")
+            messagebox.showinfo("PDF processado", "\n".join(msg_parts))
+        except Exception as e:
+            messagebox.showerror("Erro", f"Falha ao processar PDF: {e}")
 
     def set_dirs(self, imagens_dir=None, resultados_dir=None):
         """Atualiza os diretórios usados pelo painel."""

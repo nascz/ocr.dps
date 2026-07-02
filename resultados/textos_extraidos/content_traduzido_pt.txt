@@ -1,0 +1,13 @@
+This is a list of papers related to the field of Optical Character Recognition (OCR) and Document Image Understanding. The papers cover various topics such as binarization, layout analysis, semantic structure extraction, and key information extraction from documents using machine learning techniques like Support Vector Machines (SVM), Multi-Layer Perceptrons (MLP), Gaussian Mixture Models (GMM), Convolutional Neural Networks (CNN), and Recurrent Neural Networks (RNN). Some papers also focus on improving the efficiency of OCR engines, spelling correction systems for OCR errors, and robust skew detection algorithms.
+
+Here are some examples of the papers listed:
+
+1. "From object detection to text detection and recognition: A brief evolution history of optical character recognition" by Wang et al. (2021) discusses the evolution of OCR from object detection to text detection and recognition.
+
+2. "Learning to Extract Semantic Structure from Documents Using Multimodal Fully Convolutional Neural Networks" by Yang et al. (2017) presents a method for extracting semantic structure from documents using multimodal fully convolutional neural networks.
+
+3. "Beyond a Gaussian Denoiser: Residual Learning of Deep CNN for Image Denoising" by Zhang et al. (2017) proposes a fast and flexible solution for image denoising using residual learning of deep convolutional neural networks.
+
+4. "A robust and fast skew detection algorithm for generic documents" by Yu and Jain (1996) presents a robust and efficient skew detection algorithm for generic documents.
+
+5. "Document image binarization based on texture features" by Liu and Srihari (1997) discusses a method for document image binarization based on texture features.

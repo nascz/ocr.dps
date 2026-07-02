@@ -1,6 +1,13 @@
 """
-Módulo para gerenciamento de histórico (anteriormente em main.py)
-Fornece: GerenciadorDocumentos, exportar_para_csv, gerar_relatorio_estatisticas, menu_avancado
+Módulo para gerenciamento de histórico e metadados.
+
+Classes:
+  GerenciadorDocumentos: Gerencia histórico em CSV/SQLite
+
+Funções:
+  exportar_para_csv: Exporta histórico para CSV
+  gerar_relatorio_estatisticas: Gera relatório de uso
+  menu_avancado: Menu interativo CLI
 """
 import os
 import csv
@@ -28,7 +35,7 @@ class GerenciadorDocumentos:
                 doc_id = len(self.buscar_documentos()) + 1
                 data = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
                 writer.writerow([doc_id, nome_arquivo, tipo_documento, data, precisao])
-        except Exception as e:
+        except (IOError, OSError) as e:
             print(f"❌ Erro ao salvar histórico: {e}")
 
     def buscar_documentos(self, tipo=None):
@@ -42,7 +49,7 @@ class GerenciadorDocumentos:
                 for row in reader:
                     if tipo is None or (len(row) > 2 and row[2] == tipo):
                         documentos.append(row)
-        except Exception as e:
+        except (IOError, OSError) as e:
             print(f"❌ Erro ao ler histórico: {e}")
         return documentos
 

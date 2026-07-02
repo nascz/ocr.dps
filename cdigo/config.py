@@ -22,7 +22,7 @@ def load_config():
             try:
                 with open(path, 'r', encoding='utf-8') as f:
                     return json.load(f)
-            except Exception:
+            except (json.JSONDecodeError, IOError) as e:
                 continue
     return {}
 
@@ -33,12 +33,12 @@ def save_config(cfg: dict, use_appdata: bool = True):
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
         return path
-    except Exception:
+    except (IOError, OSError) as e:
         try:
             path2 = _project_config_path()
             os.makedirs(os.path.dirname(path2), exist_ok=True)
             with open(path2, 'w', encoding='utf-8') as f:
                 json.dump(cfg, f, ensure_ascii=False, indent=2)
             return path2
-        except Exception:
+        except (IOError, OSError) as e:
             return None
