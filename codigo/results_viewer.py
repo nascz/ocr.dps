@@ -10,41 +10,69 @@ except Exception:
 
 class ResultsViewer(ctk.CTkFrame):
     def __init__(self, parent, resultados_dir, **kwargs):
+        kwargs.setdefault("fg_color", PALETA["fundo_claro"])
+        kwargs.setdefault("corner_radius", 6)
         super().__init__(parent, **kwargs)
         self.resultados_dir = resultados_dir
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", pady=(0, 8))
         ctk.CTkLabel(top, text="📂 Resultados Processados", font=("Segoe UI", 13, "bold"), text_color=PALETA["accent"]).pack(side="left")
-        ctk.CTkButton(top, text="🔄 Atualizar", font=("Segoe UI", 10), command=self.refresh, fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=28).pack(side="right")
+        ctk.CTkButton(
+            top,
+            text="🔄 Atualizar",
+            font=("Segoe UI", 10),
+            command=self.refresh,
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            height=28,
+        ).pack(side="right")
 
         body = ctk.CTkFrame(self, fg_color=PALETA["fundo_claro"])
         body.pack(fill="both", expand=True)
 
-        left = ctk.CTkFrame(body, fg_color=PALETA["fundo_claro"])
-        left.pack(side="left", fill="y", padx=(10, 5), pady=10)
+        left = ctk.CTkFrame(
+            body,
+            fg_color=PALETA["card_bg"],
+            corner_radius=6,
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+        )
+        left.pack(side="left", fill="y", padx=(0, 8), pady=4)
 
-        right = ctk.CTkFrame(body, fg_color=PALETA["fundo_claro"])
-        right.pack(side="right", fill="both", expand=True, padx=(5, 10), pady=10)
+        right = ctk.CTkFrame(
+            body,
+            fg_color=PALETA["card_bg"],
+            corner_radius=6,
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+        )
+        right.pack(side="right", fill="both", expand=True, padx=(4, 0), pady=4)
 
-        tk_container = tk.Frame(left, bg=PALETA.get("fundo_escuro", "#222"))
-        tk_container.pack(fill="both", expand=True)
+        tk_container = tk.Frame(left, bg=PALETA["console_bg"])
+        tk_container.pack(fill="both", expand=True, padx=6, pady=6)
 
         self.scrollbar = tk.Scrollbar(tk_container, orient=tk.VERTICAL)
         self.listbox = tk.Listbox(
             tk_container,
             selectmode='extended',
             yscrollcommand=self.scrollbar.set,
-            bg=PALETA.get("fundo_escuro", "#222"),
-            fg=PALETA.get("texto_principal", "#fff"),
+            bg=PALETA["console_bg"],
+            fg=PALETA["texto_principal"],
+            selectbackground=PALETA["botao_primario"],
+            selectforeground=PALETA["texto_branco"],
             activestyle='none',
-            highlightthickness=0,
+            highlightthickness=1,
+            highlightbackground=PALETA["borda_aero"],
             bd=0,
             exportselection=False,
         )
-        # Apply a readable font and smaller size for compact UI
         try:
-            self.listbox.config(font=("Segoe UI", 10))
+            self.listbox.config(font=("Consolas", 10))
         except Exception:
             pass
         self.scrollbar.config(command=self.listbox.yview)
@@ -52,14 +80,58 @@ class ResultsViewer(ctk.CTkFrame):
         self.listbox.pack(side="left", fill="both", expand=True)
         self.listbox.bind('<<ListboxSelect>>', lambda e: self.on_select())
 
-        self.preview = scrolledtext.ScrolledText(right, font=("Consolas", 10), bg=PALETA["fundo_escuro"], fg=PALETA["texto_principal"], insertbackground=PALETA["accent"], height=14)
-        self.preview.pack(fill="both", expand=True)
+        self.preview = scrolledtext.ScrolledText(
+            right,
+            font=("Consolas", 10),
+            bg=PALETA["console_bg"],
+            fg=PALETA["texto_principal"],
+            insertbackground=PALETA["accent"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=PALETA["borda_aero"],
+            highlightcolor=PALETA["borda_ativa"],
+            padx=8,
+            pady=8,
+            height=14,
+        )
+        self.preview.pack(fill="both", expand=True, padx=6, pady=(6, 4))
 
         btns = ctk.CTkFrame(right, fg_color="transparent")
-        btns.pack(fill="x", pady=(8, 0))
-        ctk.CTkButton(btns, text="Abrir Pasta", command=self.open_folder, fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=32).pack(side="left", padx=6)
-        ctk.CTkButton(btns, text="Remover Selecionados", command=self.remove_selected, fg_color=PALETA["erro"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=32).pack(side="right", padx=6)
-        ctk.CTkButton(btns, text="Pré-visualizar", command=self.preview_selected, fg_color=PALETA["botao_secundario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], height=32).pack(side="right", padx=6)
+        btns.pack(fill="x", padx=6, pady=(4, 6))
+        ctk.CTkButton(
+            btns,
+            text="Abrir Pasta",
+            command=self.open_folder,
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            height=30,
+        ).pack(side="left", padx=4)
+        ctk.CTkButton(
+            btns,
+            text="Remover Selecionados",
+            command=self.remove_selected,
+            fg_color=PALETA["botao_danger"],
+            hover_color=PALETA["botao_danger_hover"],
+            text_color=PALETA["texto_principal"],
+            corner_radius=5,
+            height=30,
+        ).pack(side="right", padx=4)
+        ctk.CTkButton(
+            btns,
+            text="Pré-visualizar",
+            command=self.preview_selected,
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            height=30,
+        ).pack(side="right", padx=4)
 
         self.refresh()
 

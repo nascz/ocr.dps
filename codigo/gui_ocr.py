@@ -17,10 +17,10 @@ logger = logging.getLogger(__name__)
 # Imports locais (package)
 from .auto_updater import UpdateChecker
 from .config import load_config, save_config
-from .history import GerenciadorDocumentos, exportar_para_csv
+from .history import GerenciadorDocumentos, exportar_para_csv, gerar_relatorio_estatisticas
 from .image_selector import ImageSelector
 from .ocr_funcoes import (
-    criar_imagem_teste, listar_imagens, processar_imagem, processar_pasta
+    listar_imagens, processar_imagem, processar_pasta
 )
 from .processing_panel import ProcessingPanel
 from .results_viewer import ResultsViewer
@@ -85,8 +85,15 @@ class OCRguiModerna:
         self.main_frame = ctk.CTkFrame(self.root, corner_radius=0, fg_color=PALETA["fundo_escuro"])
         self.main_frame.pack(fill="both", expand=True)
         
-        # Cabeçalho (SEM TARJA PRETA) - usar cor mais clara
-        header = ctk.CTkFrame(self.main_frame, height=70, fg_color=PALETA["fundo_claro"], corner_radius=0)
+        # Cabeçalho escuro com borda sutil 1px
+        header = ctk.CTkFrame(
+            self.main_frame,
+            height=68,
+            fg_color=PALETA["header"],
+            corner_radius=0,
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+        )
         header.pack(fill="x", padx=0, pady=0)
         header.pack_propagate(False)
         
@@ -130,9 +137,12 @@ class OCRguiModerna:
             right_header,
             text="🔄 Atualizar",
             font=("Segoe UI", 9),
-            fg_color=PALETA["botao_primario"],
-            hover_color=PALETA["botao_hover"],
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
             text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
             command=self.verificar_atualizacoes,
             height=28,
             width=120
@@ -149,18 +159,27 @@ class OCRguiModerna:
     def criar_abas(self):
         """Cria as abas da aplicação - APENAS FUNCIONAIS"""
         # Frame de botões das abas
-        tab_buttons_frame = ctk.CTkFrame(self.tab_container, fg_color=PALETA["fundo_claro"], height=50)
+        tab_buttons_frame = ctk.CTkFrame(
+            self.tab_container,
+            fg_color=PALETA["header"],
+            height=50,
+            corner_radius=6,
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+        )
         tab_buttons_frame.pack(fill="x", padx=0, pady=0)
         tab_buttons_frame.pack_propagate(False)
         
         self.aba_atual = "processar"
+        self.tab_buttons = {}
         
         # Botões das abas - APENAS ABAS IMPLEMENTADAS
         tabs_config = [
             ("🖼️ Processar", "processar"),
-            ("✨ Criar Teste", "teste"),
             ("📂 Resultados", "resultados"),
             ("📋 Histórico", "historico"),
+            ("💬 Chat IA", "chat"),
+            ("📊 Estatísticas", "stats"),
         ]
         
         for label, tab_name in tabs_config:
@@ -168,17 +187,27 @@ class OCRguiModerna:
                 tab_buttons_frame,
                 text=label,
                 font=("Segoe UI", 11, "bold"),
-                fg_color=PALETA["botao_primario"],
-                hover_color=PALETA["botao_hover"],
+                fg_color=PALETA["botao_secundario"],
+                hover_color=PALETA["borda_aero"],
                 text_color=PALETA["texto_principal"],
+                border_width=1,
+                border_color=PALETA["borda_aero"],
+                corner_radius=5,
                 command=lambda t=tab_name: self.mudar_aba(t),
-                height=38,
-                width=140
+                height=36,
+                width=125
             )
-            btn.pack(side="left", padx=5, pady=5)
+            btn.pack(side="left", padx=5, pady=6)
+            self.tab_buttons[tab_name] = btn
         
         # Frame para conteúdo das abas
-        self.content_frame = ctk.CTkFrame(self.tab_container, fg_color=PALETA["fundo_claro"])
+        self.content_frame = ctk.CTkFrame(
+            self.tab_container,
+            fg_color=PALETA["fundo_claro"],
+            corner_radius=6,
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+        )
         self.content_frame.pack(fill="both", expand=True, padx=0, pady=(10, 0))
         
         # Criar conteúdo das abas (inicialmente vazio)
@@ -193,16 +222,31 @@ class OCRguiModerna:
     def mudar_aba(self, tab_name):
         """Muda para a aba especificada"""
         self.aba_atual = tab_name
+        for nome, btn in getattr(self, "tab_buttons", {}).items():
+            if nome == tab_name:
+                btn.configure(
+                    fg_color=PALETA["botao_primario"],
+                    hover_color=PALETA["botao_hover"],
+                    border_color=PALETA["borda_violet"],
+                )
+            else:
+                btn.configure(
+                    fg_color=PALETA["botao_secundario"],
+                    hover_color=PALETA["borda_aero"],
+                    border_color=PALETA["borda_aero"],
+                )
         self.limpar_content()
         
         if tab_name == "processar":
             self.criar_aba_processar()
-        elif tab_name == "teste":
-            self.criar_aba_teste()
         elif tab_name == "resultados":
             self.criar_aba_resultados()
         elif tab_name == "historico":
             self.criar_aba_historico()
+        elif tab_name == "chat":
+            self.criar_aba_chat()
+        elif tab_name == "stats":
+            self.criar_aba_stats()
     
     def criar_aba_processar(self):
         """Aba para processar imagens"""
@@ -248,7 +292,7 @@ class OCRguiModerna:
 
         self.label_path_images = ctk.CTkLabel(paths_frame, text=f"📂 {img_folder_name}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
         self.label_path_images.pack(side="left", anchor="w")
-        ctk.CTkButton(paths_frame, text="Alterar", font=("Segoe UI", 9), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.choose_images_folder, height=28, width=100).pack(side="right", padx=4)
+        ctk.CTkButton(paths_frame, text="Alterar", font=("Segoe UI", 9), fg_color=PALETA["botao_secundario"], hover_color=PALETA["borda_aero"], text_color=PALETA["texto_principal"], border_width=1, border_color=PALETA["borda_aero"], corner_radius=5, command=self.choose_images_folder, height=28, width=100).pack(side="right", padx=4)
 
         paths_frame2 = ctk.CTkFrame(left_frame, fg_color="transparent")
         paths_frame2.pack(fill="x")
@@ -256,7 +300,7 @@ class OCRguiModerna:
         res_folder_name = os.path.basename(self.resultados_dir)
         self.label_path_results = ctk.CTkLabel(paths_frame2, text=f"📂 Resultados: {res_folder_name}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
         self.label_path_results.pack(side="left", anchor="w")
-        ctk.CTkButton(paths_frame2, text="Alterar", font=("Segoe UI", 9), fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"], text_color=PALETA["texto_principal"], command=self.choose_results_folder, height=28, width=100).pack(side="right", padx=4)
+        ctk.CTkButton(paths_frame2, text="Alterar", font=("Segoe UI", 9), fg_color=PALETA["botao_secundario"], hover_color=PALETA["borda_aero"], text_color=PALETA["texto_principal"], border_width=1, border_color=PALETA["borda_aero"], corner_radius=5, command=self.choose_results_folder, height=28, width=100).pack(side="right", padx=4)
         
         # === RIGHT SIDE === (delegado ao ProcessingPanel)
         try:
@@ -268,7 +312,8 @@ class OCRguiModerna:
                 listar_imagens, 
                 self.gerenciador, 
                 get_selected_fn=lambda: self.selector.get_selected(),
-                processar_pasta_fn=processar_pasta
+                processar_pasta_fn=processar_pasta,
+                on_documento_processado=self._on_documento_processado
             )
             self.processing_panel.pack(fill="both", expand=True, pady=(0, 10))
         except Exception as e:
@@ -372,45 +417,44 @@ class OCRguiModerna:
         except Exception:
             pass
     
-    def criar_aba_teste(self):
-        """Aba para criar imagem de teste"""
-        frame = ctk.CTkFrame(self.content_frame, fg_color=PALETA["fundo_claro"])
-        frame.pack(fill="both", expand=True, padx=15, pady=15)
-        
-        # Ícone grande
-        icon_label = ctk.CTkLabel(frame, text="✨", font=("Arial", 80), text_color=PALETA["accent"])
-        icon_label.pack(pady=20)
-        
-        # Título
-        title = ctk.CTkLabel(
-            frame,
-            text="Criar Imagem de Teste",
-            font=("Segoe UI", 20, "bold"),
-            text_color=PALETA["texto_principal"]
+    def _on_documento_processado(self):
+        """Callback acionado após processar documento para atualizar stats e histórico."""
+        if hasattr(self, 'stats_panel') and self.stats_panel is not None:
+            try:
+                self.stats_panel.refresh()
+            except Exception:
+                pass
+        if hasattr(self, 'texto_historico') and self.aba_atual == "historico":
+            try:
+                self.mostrar_historico()
+            except Exception:
+                pass
+
+    def criar_aba_chat(self):
+        """Aba para Chat com IA e RAG"""
+        try:
+            from .chat_panel import ChatPanel
+        except (ImportError, ModuleNotFoundError):
+            from chat_panel import ChatPanel
+
+        self.chat_panel = ChatPanel(
+            self.content_frame, sessao_id="sessao_gui"
         )
-        title.pack(pady=10)
-        
-        # Descrição
-        desc = ctk.CTkLabel(
-            frame,
-            text="Gera um documento fictício para testar o sistema OCR.\nA imagem será salva na pasta 'imagens/'",
-            font=("Segoe UI", 12),
-            text_color=PALETA["texto_secundario"]
-        )
-        desc.pack(pady=20)
-        
-        # Botão
-        ctk.CTkButton(
-            frame,
-            text="✨ Criar Imagem de Teste",
-            font=("Segoe UI", 14, "bold"),
-            fg_color=PALETA["botao_primario"],
-            hover_color=PALETA["botao_hover"],
-            text_color=PALETA["texto_principal"],
-            command=self.criar_teste,
-            height=50,
-            width=300
-        ).pack(pady=30)
+        self.chat_panel.pack(fill="both", expand=True, padx=10, pady=10)
+
+    def criar_aba_stats(self):
+        """Aba para Estatísticas e Dashboard"""
+        try:
+            from .dashboard import StatsPanel
+            from .database import Database
+        except (ImportError, ModuleNotFoundError):
+            from dashboard import StatsPanel
+            from database import Database
+
+        db_path = getattr(self.gerenciador.db, "db_path", None)
+        db = Database(db_path) if db_path else Database()
+        self.stats_panel = StatsPanel(self.content_frame, db=db)
+        self.stats_panel.pack(fill="both", expand=True, padx=10, pady=10)
 
     def criar_aba_resultados(self):
         """Aba para visualizar resultados processados"""
@@ -434,7 +478,7 @@ class OCRguiModerna:
         
         ctk.CTkLabel(filter_frame, text="Filtrar por tipo:", font=("Segoe UI", 11), text_color=PALETA["texto_secundario"]).pack(side="left", padx=5)
         
-        self.entrada_tipo = ctk.CTkEntry(filter_frame, font=("Segoe UI", 11), width=200, placeholder_text="Digite o tipo...", text_color=PALETA["texto_principal"], fg_color=PALETA["fundo_escuro"])
+        self.entrada_tipo = ctk.CTkEntry(filter_frame, font=("Segoe UI", 11), width=200, placeholder_text="Digite o tipo...", text_color=PALETA["texto_principal"], fg_color=PALETA["console_bg"], border_width=1, border_color=PALETA["borda_aero"], corner_radius=5)
         self.entrada_tipo.pack(side="left", padx=5)
         
         ctk.CTkButton(
@@ -444,8 +488,9 @@ class OCRguiModerna:
             fg_color=PALETA["botao_primario"],
             hover_color=PALETA["botao_hover"],
             text_color=PALETA["texto_principal"],
+            corner_radius=5,
             command=self.filtrar_historico,
-            height=35,
+            height=34,
             width=100
         ).pack(side="left", padx=5)
         
@@ -453,16 +498,46 @@ class OCRguiModerna:
             filter_frame,
             text="📋 Mostrar Tudo",
             font=("Segoe UI", 11, "bold"),
-            fg_color=PALETA["botao_primario"],
-            hover_color=PALETA["botao_hover"],
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
             text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
             command=self.mostrar_historico,
-            height=35,
+            height=34,
             width=120
+        ).pack(side="left", padx=5)
+
+        ctk.CTkButton(
+            filter_frame,
+            text="📄 Gerar Relatório",
+            font=("Segoe UI", 11, "bold"),
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            command=self.exibir_relatorio_estatisticas,
+            height=34,
+            width=130
         ).pack(side="left", padx=5)
         
         # Tabela de histórico
-        self.texto_historico = scrolledtext.ScrolledText(self.content_frame, font=("Courier New", 10), bg=PALETA["fundo_escuro"], fg=PALETA["sucesso"], insertbackground=PALETA["accent"])
+        self.texto_historico = scrolledtext.ScrolledText(
+            self.content_frame,
+            font=("Consolas", 10),
+            bg=PALETA["console_bg"],
+            fg=PALETA["texto_principal"],
+            insertbackground=PALETA["accent"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=PALETA["borda_aero"],
+            highlightcolor=PALETA["borda_ativa"],
+            padx=10,
+            pady=8,
+        )
         self.texto_historico.pack(fill="both", expand=True, padx=15, pady=(0, 15))
         
         self.mostrar_historico()
@@ -582,15 +657,17 @@ class OCRguiModerna:
         except Exception as e:
             messagebox.showerror("Erro", f"Erro: {str(e)}")
     
-    def criar_teste(self):
-        """Cria imagem de teste"""
+    def exibir_relatorio_estatisticas(self):
+        """Gera e exibe relatório estatístico consolidado do OCR."""
         try:
-            logger.info("[GUI] Criando imagem de teste...")
-            criar_imagem_teste()
-            self.atualizar_lista_imagens()
-            messagebox.showinfo("Sucesso", "✨ Imagem de teste criada!")
+            relatorio = gerar_relatorio_estatisticas(self.gerenciador)
+            if hasattr(self, 'texto_historico') and self.texto_historico is not None:
+                self.texto_historico.delete("1.0", "end")
+                self.texto_historico.insert("end", relatorio + "\n")
+            else:
+                messagebox.showinfo("Relatório Estatístico", relatorio)
         except Exception as e:
-            messagebox.showerror("Erro", f"Erro: {str(e)}")
+            messagebox.showerror("Erro", f"Erro ao gerar relatório: {e}")
 
     def mostrar_historico(self):
         """Mostra histórico"""

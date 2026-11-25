@@ -23,23 +23,75 @@ class StatsPanel(ctk.CTkFrame):
             parent: Frame pai
             db: Instância do banco de dados
         """
+        kwargs.setdefault("fg_color", PALETA["card_bg"])
+        kwargs.setdefault("corner_radius", 6)
+        kwargs.setdefault("border_width", 1)
+        kwargs.setdefault("border_color", PALETA["borda_aero"])
         super().__init__(parent, **kwargs)
         self.db = db
         
-        # Titulo
+        # Header com título e botões de ação
+        header = ctk.CTkFrame(self, fg_color="transparent")
+        header.pack(fill="x", padx=12, pady=(10, 8))
+
         titulo = ctk.CTkLabel(
-            self,
-            text="📊 Estatísticas",
-            font=("Segoe UI", 12, "bold"),
+            header,
+            text="📊 Estatísticas & Dashboard",
+            font=("Segoe UI", 13, "bold"),
             text_color=PALETA["accent"]
         )
-        titulo.pack(anchor="w", pady=(0, 10))
-        
+        titulo.pack(side="left")
+
+        btn_refresh = ctk.CTkButton(
+            header,
+            text="🔄 Atualizar",
+            font=("Segoe UI", 10, "bold"),
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            command=self.refresh,
+            width=95,
+            height=28
+        )
+        btn_refresh.pack(side="right", padx=4)
+
+        btn_relatorio = ctk.CTkButton(
+            header,
+            text="📄 Relatório",
+            font=("Segoe UI", 10, "bold"),
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            command=self._gerar_relatorio,
+            width=95,
+            height=28
+        )
+        btn_relatorio.pack(side="right", padx=4)
+
         # Frame para estatísticas
         self.frame_stats = ctk.CTkFrame(self, fg_color="transparent")
-        self.frame_stats.pack(fill="both", expand=True)
+        self.frame_stats.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         
         self.atualizar_stats()
+
+    def _gerar_relatorio(self) -> None:
+        """Gera relatório estatístico e exibe em pop-up."""
+        try:
+            from tkinter import messagebox
+            from .history import GerenciadorDocumentos, gerar_relatorio_estatisticas
+            db_path = getattr(self.db, "db_path", None)
+            gerenciador = GerenciadorDocumentos(resultados_dir="", db_path=db_path)
+            relatorio = gerar_relatorio_estatisticas(gerenciador)
+            messagebox.showinfo("Relatório Estatístico", relatorio)
+        except Exception as e:
+            from tkinter import messagebox
+            messagebox.showerror("Erro", f"Erro ao gerar relatório: {e}")
     
     def atualizar_stats(self) -> None:
         """Atualiza estatísticas do banco de dados."""
@@ -104,7 +156,7 @@ class StatsPanel(ctk.CTkFrame):
             label_prec = ctk.CTkLabel(
                 self.frame_stats,
                 text=f"🎯 Precisão média: {precisao:.1%}",
-                text_color=PALETA["sucesso"] if precisao > 0.8 else PALETA["aviso"],
+                text_color=PALETA["sucesso"] if precisao > 0.8 else PALETA["atencao"],
                 font=("Segoe UI", 10)
             )
             label_prec.pack(anchor="w", pady=2)

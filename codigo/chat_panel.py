@@ -10,7 +10,7 @@ import customtkinter as ctk
 from tkinter import scrolledtext, messagebox
 
 from .memory import ConversaAI
-from .ai_deepseek import run_completion_com_contexto
+from .llm_router import completar
 from .theme import PALETA
 
 
@@ -25,6 +25,10 @@ class ChatPanel(ctk.CTkFrame):
             parent: Frame pai
             sessao_id: ID da sessão de conversa
         """
+        kwargs.setdefault("fg_color", PALETA["card_bg"])
+        kwargs.setdefault("corner_radius", 6)
+        kwargs.setdefault("border_width", 1)
+        kwargs.setdefault("border_color", PALETA["borda_aero"])
         super().__init__(parent, **kwargs)
         self.sessao_id = sessao_id
         self.conversa = ConversaAI(sessao_id)
@@ -37,37 +41,45 @@ class ChatPanel(ctk.CTkFrame):
             font=("Segoe UI", 12, "bold"),
             text_color=PALETA["accent"]
         )
-        titulo.pack(anchor="w", pady=(0, 10))
+        titulo.pack(anchor="w", padx=10, pady=(10, 6))
         
         # Histórico de mensagens
         self.texto_historico = scrolledtext.ScrolledText(
             self,
-            font=("Segoe UI", 10),
+            font=("Consolas", 10),
             height=12,
-            bg=PALETA["fundo_escuro"],
+            bg=PALETA["console_bg"],
             fg=PALETA["texto_principal"],
             insertbackground=PALETA["accent"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=PALETA["borda_aero"],
+            highlightcolor=PALETA["borda_ativa"],
+            padx=10,
+            pady=8,
             state="disabled"
         )
-        self.texto_historico.pack(fill="both", expand=True, pady=(0, 10))
+        self.texto_historico.pack(fill="both", expand=True, padx=10, pady=(0, 8))
         
         # Frame para input e botão
         frame_input = ctk.CTkFrame(self, fg_color="transparent")
-        frame_input.pack(fill="x", pady=(0, 10))
+        frame_input.pack(fill="x", padx=10, pady=(0, 8))
         
         # Input de mensagem
         self.entrada_msg = ctk.CTkEntry(
             frame_input,
             placeholder_text="Digite sua mensagem...",
             font=("Segoe UI", 10),
-            fg_color=PALETA["fundo_claro"],
+            fg_color=PALETA["console_bg"],
             text_color=PALETA["texto_principal"],
-            border_color=PALETA["accent"]
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
         )
-        self.entrada_msg.pack(side="left", fill="both", expand=True, padx=(0, 5))
+        self.entrada_msg.pack(side="left", fill="both", expand=True, padx=(0, 6))
         self.entrada_msg.bind("<Return>", lambda e: self._enviar_mensagem())
         
-        # Botão enviar
+        # Botão enviar (ação principal)
         self.btn_enviar = ctk.CTkButton(
             frame_input,
             text="📤 Enviar",
@@ -75,36 +87,43 @@ class ChatPanel(ctk.CTkFrame):
             fg_color=PALETA["botao_primario"],
             hover_color=PALETA["botao_hover"],
             text_color=PALETA["texto_principal"],
+            corner_radius=5,
             command=self._enviar_mensagem,
-            width=80
+            width=90
         )
         self.btn_enviar.pack(side="right")
         
         # Frame para botões auxiliares
         frame_botoes = ctk.CTkFrame(self, fg_color="transparent")
-        frame_botoes.pack(fill="x")
+        frame_botoes.pack(fill="x", padx=10, pady=(0, 10))
         
         ctk.CTkButton(
             frame_botoes,
             text="🗑️ Limpar",
             font=("Segoe UI", 9),
-            fg_color=PALETA["botao_primario"],
-            hover_color=PALETA["botao_hover"],
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
             text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
             command=self._limpar_chat,
             height=28
-        ).pack(side="left", padx=2, fill="x", expand=True)
+        ).pack(side="left", padx=(0, 4), fill="x", expand=True)
         
         ctk.CTkButton(
             frame_botoes,
             text="💾 Exportar",
             font=("Segoe UI", 9),
-            fg_color=PALETA["botao_primario"],
-            hover_color=PALETA["botao_hover"],
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
             text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
             command=self._exportar_conversa,
             height=28
-        ).pack(side="left", padx=2, fill="x", expand=True)
+        ).pack(side="left", padx=(4, 0), fill="x", expand=True)
         
         # Carregar histórico inicial
         self._carregar_historico()
@@ -166,30 +185,43 @@ class ChatPanel(ctk.CTkFrame):
     def _processar_resposta(self) -> None:
         """Processa resposta da IA com contexto dos documentos."""
         try:
-            # Recuperar última mensagem do usuário (na memória)
-            historico = self.conversa.obter_historico(ultimas_n=1)
+            # Recuperar histórico recente da conversa para contexto multi-turn
+            historico = self.conversa.obter_historico(ultimas_n=10)
             
-            prompt = ""
-            if historico and historico[-1]["role"] == "user":
-                prompt = historico[-1]["content"]
-            
-            # Usar busca semântica + histórico para gerar resposta
-            resposta = run_completion_com_contexto(
-                prompt=prompt,
-                sessao_id=self.sessao_id,
-                max_tokens_resposta=500
+            # Montar lista de mensagens
+            messages = []
+            for msg in historico:
+                messages.append({
+                    "role": msg.get("role", "user"),
+                    "content": msg.get("content", "")
+                })
+
+            # Usar roteador de LLM (respeita local-first, modo_privado e métricas)
+            r = completar(
+                messages=messages,
+                sensivel=True,
+                etapa="chat",
+                doc_id=None,
+                max_tokens=600
             )
+
+            resposta = r.texto if r else None
             
             if resposta:
-                # Adicionar à GUI
                 self.texto_historico.config(state="normal")
-                self.texto_historico.insert("end", "🤖 IA: ", "assistant")
-                self.texto_historico.insert("end", f"{resposta}\n\n")
+                if r and r.status == "bloqueado_privacidade":
+                    self.texto_historico.insert("end", "🛡️ MODO PRIVADO: ", "user")
+                    self.texto_historico.insert("end", f"{resposta}\n\n")
+                elif r and r.status == "ok":
+                    self.texto_historico.insert("end", f"🤖 IA ({r.provedor}): ", "assistant")
+                    self.texto_historico.insert("end", f"{resposta}\n\n")
+                    # Salvar apenas respostas válidas na memória
+                    self.conversa.adicionar_mensagem(resposta, role="assistant")
+                else:
+                    self.texto_historico.insert("end", "⚠️ Atenção: ", "user")
+                    self.texto_historico.insert("end", f"{resposta}\n\n")
                 self.texto_historico.config(state="disabled")
                 self.texto_historico.see("end")
-                
-                # Salvar na memória
-                self.conversa.adicionar_mensagem(resposta, role="assistant")
             else:
                 self.texto_historico.config(state="normal")
                 self.texto_historico.insert("end", "⚠️ IA indisponível\n\n")
