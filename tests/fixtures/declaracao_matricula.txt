@@ -1,0 +1,17 @@
+DOCUMENTO FICTÍCIO PARA TESTE
+
+INSTITUTO FEDERAL DE EDUCAÇÃO, CIÊNCIA E TECNOLOGIA
+DECLARAÇÃO DE MATRÍCULA
+
+Declaramos para os devidos fins que o(a) estudante abaixo identificado(a) está regularmente matriculado(a) nesta instituição de ensino.
+
+Nome do Aluno: Maria Eduarda Ribeiro dos Santos
+CPF: 714.829.305-79
+Data de Nascimento: 22/08/2002
+Curso: Engenharia de Software
+Instituição: Instituto Federal de Educação, Ciência e Tecnologia
+Período Letivo: 2024/2
+Matrícula: 2024100458
+Situação: Regularmente Matriculado(a)
+Data de Emissão: 12/08/2024
+Código de Autenticação: DMAT-2024-884920

@@ -1,0 +1,24 @@
+DOCUMENTO FICTÍCIO PARA TESTE
+
+COLÉGIO ESTADUAL TIRADENTES
+BOLETIM DE NOTAS E FREQUÊNCIA
+
+Nome do Aluno: Lucas Gabriel Pereira
+CPF: 384.917.206-69
+Data de Nascimento: 10/11/2006
+Curso: Ensino Médio Integrado
+Instituição: Colégio Estadual Tiradentes
+Período Letivo: 2024/1
+Data de Emissão: 05/07/2024
+
+QUADRO DE RENDIMENTO ESCOLAR
+
+Disciplina                   Nota    Carga Horária    Frequência    Situação
+Matemática Aplicada          8.0     80h              98%           Aprovado
+Língua Portuguesa            7.5     80h              95%           Aprovado
+História Contemporânea       9.0     60h             100%           Aprovado
+Biologia Geral               8.5     60h              92%           Aprovado
+Química Orgânica             7.0     60h              90%           Aprovado
+
+Média Global: 8.00
+Frequência Total: 95%

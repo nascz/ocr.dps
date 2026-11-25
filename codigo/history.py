@@ -13,20 +13,24 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
 from .database import Database
-from .document_classifier import classificar_documento, obter_icone_tipo
+from .document_classifier import classificar_documento, obter_icone_tipo, obter_macro_categoria
+from .metricas import registrar as registrar_metrica
 
 
 class GerenciadorDocumentos:
     """Gerencia o histórico de documentos processados usando SQLite."""
     
-    def __init__(self, resultados_dir: str):
-        """Inicializa gerenciador com diretório de resultados."""
+    def __init__(self, resultados_dir: str, db_path: Optional[str] = None):
+        """Inicializa gerenciador com diretório de resultados e caminho opcional do banco."""
         self.resultados_dir = resultados_dir
         self.arquivo_historico = os.path.join(resultados_dir, "historico_documentos.csv")
         
-        # Inicializar banco de dados
-        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        self.db = Database(os.path.join(base, '.ocr_documentos.db'))
+        # Inicializar banco de dados parametrizado
+        if db_path is None:
+            candidato_res = os.path.join(resultados_dir, ".ocr_documentos.db")
+            if os.path.exists(candidato_res):
+                db_path = candidato_res
+        self.db = Database(db_path)
         
         # Tentar migrar CSV antigo se existir
         self._migrar_csv_se_existir()
@@ -44,41 +48,118 @@ class GerenciadorDocumentos:
             except Exception as e:
                 print(f"⚠️ Erro na migração CSV: {e}")
     
-    def adicionar_documento(self, nome_arquivo: str, tipo_documento: str = None, precisao: float = 0, texto_conteudo: str = "") -> Tuple[str, float]:
+    def adicionar_documento(
+        self,
+        nome_arquivo: str,
+        tipo_documento: Optional[str] = None,
+        precisao: float = 0.0,
+        texto_conteudo: str = "",
+        confianca_ocr: Optional[float] = None,
+        caminho_arquivo: Optional[str] = None,
+        categoria_padrao: Optional[str] = None,
+        tamanho_bytes: int = 0
+    ) -> Tuple[str, float]:
         """
-        Adiciona documento ao histórico com classificação automática.
+        Adiciona documento ao histórico com classificação automática e gravação de métricas.
         
         Args:
             nome_arquivo: Nome do arquivo
-            tipo_documento: Tipo manual (se None, classifica automaticamente)
+            tipo_documento: Tipo manual (se None ou genérico, classifica automaticamente)
             precisao: Precisão do OCR (0-100)
-            texto_conteudo: Conteúdo extraído (para classificação inteligente)
+            texto_conteudo: Conteúdo extraído (para classificação e indexação)
+            confianca_ocr: Confiança do OCR (0-100). Se None, tenta extrair de texto_conteudo
+            caminho_arquivo: Caminho completo para o arquivo (opcional)
+            categoria_padrao: Macro-categoria padronizada (opcional)
+            tamanho_bytes: Tamanho do arquivo em bytes (opcional)
             
         Returns:
             (tipo_detectado, confianca)
         """
-        # Se tipo não informado, classificar automaticamente
-        if not tipo_documento or tipo_documento == "genérico":
+        # 1. Resolver confiança do OCR
+        if confianca_ocr is None:
+            conf_attr = getattr(texto_conteudo, "confianca_ocr", None)
+            if conf_attr is not None:
+                try:
+                    confianca_ocr = float(conf_attr)
+                except (ValueError, TypeError):
+                    confianca_ocr = 0.0
+            elif precisao > 0:
+                confianca_ocr = float(precisao)
+            else:
+                confianca_ocr = 0.0
+
+        if precisao == 0.0 and confianca_ocr > 0.0:
+            precisao = confianca_ocr
+
+        # 2. Se tipo não informado, classificar automaticamente
+        if not tipo_documento or tipo_documento.strip().lower() in ("genérico", "generico"):
             tipo_detectado, confianca = classificar_documento(
-                texto=texto_conteudo,
+                texto=str(texto_conteudo),
                 nome_arquivo=nome_arquivo,
-                usar_ia_local=True
+                usar_ia_local=False
             )
             tipo_documento = tipo_detectado
+            tipo_confianca = float(confianca)
         else:
+            tipo_confianca = 1.0
             confianca = 1.0
-        
+
+        # 3. Macro-categoria padronizada
+        if not categoria_padrao:
+            categoria_padrao = obter_macro_categoria(tipo_documento)
+
         try:
-            self.db.adicionar_documento(
+            doc_id = self.db.adicionar_documento(
                 nome_arquivo=nome_arquivo,
                 tipo=tipo_documento,
-                precisao=precisao
+                caminho_arquivo=caminho_arquivo,
+                tamanho_bytes=tamanho_bytes,
+                precisao=precisao,
+                categoria_padrao=categoria_padrao,
+                confianca_ocr=confianca_ocr,
+                tipo_confianca=tipo_confianca
             )
             
+            # Garantir ingestão no RAG e persistência do texto extraído
+            if texto_conteudo and doc_id:
+                try:
+                    self.db.adicionar_texto_extraido(
+                        documento_id=doc_id,
+                        texto=str(texto_conteudo),
+                        precisao=precisao,
+                        confianca_ocr=confianca_ocr
+                    )
+                    from .rag import indexar_documento
+                    indexar_documento(doc_id)
+                except Exception as ex_rag:
+                    print(f"⚠️ Erro ao indexar no RAG: {ex_rag}")
+            
+            # Registrar métrica operacional da classificação
+            try:
+                registrar_metrica(
+                    etapa="classificacao",
+                    provedor="heuristica",
+                    doc_id=doc_id,
+                    status="ok",
+                    extra={
+                        "tipo": tipo_documento,
+                        "tipo_confianca": tipo_confianca,
+                        "categoria_padrao": categoria_padrao
+                    }
+                )
+            except Exception:
+                pass
+
             # Log da classificação
             icone = obter_icone_tipo(tipo_documento)
             confianca_pct = int(confianca * 100)
-            print(f"✅ {icone} Documento adicionado: {nome_arquivo} ({tipo_documento} - {confianca_pct}%)")
+            try:
+                print(f"[OK] {icone} Documento adicionado: {nome_arquivo} ({tipo_documento} [{categoria_padrao}] - {confianca_pct}%)")
+            except Exception:
+                try:
+                    print(f"[OK] Documento adicionado: {nome_arquivo} ({tipo_documento} [{categoria_padrao}] - {confianca_pct}%)")
+                except Exception:
+                    pass
             
             return (tipo_documento, confianca)
         except (IOError, OSError) as e:

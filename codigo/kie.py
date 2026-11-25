@@ -1,0 +1,549 @@
+"""Extração Estruturada de Campos (KIE) para documentos escolares/acadêmicos.
+
+Utiliza o roteador local-first (llm_router.completar com sensivel=True) para
+extrair campos padronizados em JSON, com:
+- Extração tolerante de JSON e 1 tentativa de reparo se vier inválido.
+- Checagem de ancoragem no texto OCR original (evita alucinações).
+- Validadores determinísticos (CPF, CNPJ, datas, notas).
+- Fallback determinístico por regex quando nenhum LLM está disponível.
+- Persistência em tabela 'extracoes_kie' via db_metricas.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+import unicodedata
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+CAMPOS_ESCALARES = (
+    "tipo_documento",
+    "aluno_nome",
+    "cpf",
+    "data_nascimento",
+    "instituicao",
+    "curso",
+    "periodo_letivo",
+    "data_emissao",
+)
+
+CAMPOS_CRITICOS = ("aluno_nome", "cpf", "tipo_documento")
+
+
+@dataclass
+class CampoExtraido:
+    """Representa um campo extraído com status de ancoragem e validação."""
+    valor: Any
+    ancorado: bool
+    valido: Optional[bool] = None
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "valor": self.valor,
+            "ancorado": self.ancorado,
+            "valido": self.valido,
+        }
+
+
+@dataclass
+class ResultadoKIE:
+    """Resultado completo da extração KIE de um documento."""
+    campos: Dict[str, Dict[str, Any]]
+    disciplinas: List[Dict[str, Any]] = field(default_factory=list)
+    score_confiabilidade: float = 0.0
+    precisa_revisao: bool = True
+    provedor: str = "nenhum"
+    modelo: str = ""
+    latencia_ms: float = 0.0
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "campos": self.campos,
+            "disciplinas": self.disciplinas,
+            "score_confiabilidade": self.score_confiabilidade,
+            "precisa_revisao": self.precisa_revisao,
+            "provedor": self.provedor,
+            "modelo": self.modelo,
+            "latencia_ms": self.latencia_ms,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Normalização e Ancoragem
+# ---------------------------------------------------------------------------
+
+def _normalizar_texto(texto: str) -> str:
+    """Remove acentos, normaliza espaços e converte para minúsculas."""
+    if not texto:
+        return ""
+    nfkd = unicodedata.normalize("NFKD", str(texto))
+    sem_acento = "".join(c for c in nfkd if not unicodedata.combining(c))
+    limpo = re.sub(r"[^\w\s]", " ", sem_acento.lower())
+    return re.sub(r"\s+", " ", limpo).strip()
+
+
+def _apenas_digitos(texto: str) -> str:
+    return re.sub(r"\D", "", str(texto or ""))
+
+
+def verificar_ancoragem(valor: Any, texto_ocr: str, *, numerico: bool = False) -> bool:
+    """Verifica se o valor extraído aparece no texto OCR (comparação normalizada)."""
+    if valor is None:
+        return True  # Campo ausente (null) não é alucinação
+    val_str = str(valor).strip()
+    if not val_str:
+        return True
+
+    texto_norm = _normalizar_texto(texto_ocr)
+    val_norm = _normalizar_texto(val_str)
+
+    if val_norm and val_norm in texto_norm:
+        return True
+
+    # Para números/datas/CPF/notas, comparar dígitos ou formatos numéricos alternativos
+    dig_val = _apenas_digitos(val_str)
+    if dig_val and len(dig_val) >= 4:
+        dig_texto = _apenas_digitos(texto_ocr)
+        if dig_val in dig_texto:
+            return True
+
+    if numerico:
+        # Ex: nota 8.0 pode aparecer como 8,0 ou 8
+        try:
+            num = float(val_str.replace(",", "."))
+            variantes = {
+                f"{num:.1f}",
+                f"{num:.2f}",
+                f"{num:.1f}".replace(".", ","),
+                f"{num:.2f}".replace(".", ","),
+            }
+            if num.is_integer():
+                variantes.add(str(int(num)))
+            texto_raw_low = texto_ocr.lower()
+            if any(v in texto_raw_low for v in variantes):
+                return True
+        except ValueError:
+            pass
+
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Validadores Determinísticos
+# ---------------------------------------------------------------------------
+
+def validar_cpf(cpf: Any) -> Optional[bool]:
+    """Valida dígito verificador de CPF. Retorna None se vazio."""
+    if cpf is None or not str(cpf).strip():
+        return None
+    digitos = _apenas_digitos(str(cpf))
+    if len(digitos) != 11 or len(set(digitos)) == 1:
+        return False
+
+    for peso_inicial in (10, 11):
+        soma = sum(
+            int(digitos[i]) * (peso_inicial - i)
+            for i in range(peso_inicial - 1)
+        )
+        resto = (soma * 10) % 11
+        dv = 0 if resto == 10 else resto
+        if dv != int(digitos[peso_inicial - 1]):
+            return False
+    return True
+
+
+def validar_cnpj(cnpj: Any) -> Optional[bool]:
+    """Valida dígito verificador de CNPJ. Retorna None se vazio."""
+    if cnpj is None or not str(cnpj).strip():
+        return None
+    digitos = _apenas_digitos(str(cnpj))
+    if len(digitos) != 14 or len(set(digitos)) == 1:
+        return False
+
+    pesos_1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    pesos_2 = [6] + pesos_1
+
+    for pesos, pos in ((pesos_1, 12), (pesos_2, 13)):
+        soma = sum(int(digitos[i]) * pesos[i] for i in range(pos))
+        resto = soma % 11
+        dv = 0 if resto < 2 else 11 - resto
+        if dv != int(digitos[pos]):
+            return False
+    return True
+
+
+def validar_data(data_str: Any) -> Optional[bool]:
+    """Valida se a string representa uma data real em formato comum."""
+    if data_str is None or not str(data_str).strip():
+        return None
+    s = str(data_str).strip()
+    formatos = ("%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%y")
+    for fmt in formatos:
+        try:
+            dt = datetime.strptime(s, fmt)
+            return 1900 <= dt.year <= 2100
+        except ValueError:
+            continue
+    return False
+
+
+def validar_nota(nota: Any, nota_max: Optional[float] = None) -> Optional[bool]:
+    """Valida se a nota está no intervalo [0, nota_max]."""
+    if nota is None or str(nota).strip() == "":
+        return None
+    if nota_max is None:
+        try:
+            from .config import get_config_value
+            nota_max = float(get_config_value("kie_nota_max", 10.0))
+        except Exception:
+            nota_max = 10.0
+    try:
+        val = float(str(nota).replace(",", ".").strip())
+        return 0.0 <= val <= float(nota_max)
+    except (ValueError, TypeError):
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Extração Tolerante de JSON
+# ---------------------------------------------------------------------------
+
+def _extrair_primeiro_json(texto: str) -> Optional[Dict[str, Any]]:
+    """Extrai o primeiro objeto JSON {...} balanceado da resposta do LLM."""
+    if not texto:
+        return None
+
+    inicio = texto.find("{")
+    if inicio == -1:
+        return None
+
+    profundidade = 0
+    em_string = False
+    escapado = False
+
+    for idx in range(inicio, len(texto)):
+        ch = texto[idx]
+        if escapado:
+            escapado = False
+            continue
+        if ch == "\\" and em_string:
+            escapado = True
+            continue
+        if ch == '"':
+            em_string = not em_string
+            continue
+        if not em_string:
+            if ch == "{":
+                profundidade += 1
+            elif ch == "}":
+                profundidade -= 1
+                if profundidade == 0:
+                    bloco = texto[inicio: idx + 1]
+                    try:
+                        parsed = json.loads(bloco)
+                        if isinstance(parsed, dict):
+                            return parsed
+                    except json.JSONDecodeError:
+                        return None
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Prompt e Chamada ao LLM
+# ---------------------------------------------------------------------------
+
+def _montar_prompt_kie(texto: str, tipo: Optional[str] = None) -> str:
+    dica_tipo = f"\nTipo preliminar detectado: {tipo}" if tipo else ""
+    texto_limitado = texto[:4000] if len(texto) > 4000 else texto
+    return f"""Extraia os dados estruturados do documento escolar abaixo em JSON válido.
+Se um campo não existir no texto, use exatamente null. NUNCA invente informações.{dica_tipo}
+
+Esquema obrigatório:
+{{
+  "tipo_documento": "string ou null",
+  "aluno_nome": "string ou null",
+  "cpf": "string ou null",
+  "data_nascimento": "DD/MM/AAAA ou null",
+  "instituicao": "string ou null",
+  "curso": "string ou null",
+  "periodo_letivo": "string ou null",
+  "data_emissao": "DD/MM/AAAA ou null",
+  "disciplinas": [
+    {{"nome": "string", "nota": 8.5, "carga_horaria": "60h", "frequencia": "95%"}}
+  ]
+}}
+
+Exemplo curto:
+{{"tipo_documento": "Declaração de Matrícula", "aluno_nome": "Ana Paula Souza", "cpf": "123.456.789-00", "data_nascimento": "10/05/2003", "instituicao": "UNEMAT", "curso": "Ciência da Computação", "periodo_letivo": "2024/1", "data_emissao": "15/03/2024", "disciplinas": []}}
+
+TEXTO DO DOCUMENTO:
+{texto_limitado}
+
+Responda APENAS com o JSON."""
+
+
+# ---------------------------------------------------------------------------
+# Fallback Determinístico por Regex
+# ---------------------------------------------------------------------------
+
+def _extrair_por_regex(texto: str, tipo: Optional[str] = None) -> Dict[str, Any]:
+    """Extração determinística simples por regex quando nenhum LLM está disponível."""
+    dados: Dict[str, Any] = {c: None for c in CAMPOS_ESCALARES}
+    dados["tipo_documento"] = tipo
+    dados["disciplinas"] = []
+
+    if not texto:
+        return dados
+
+    # CPF
+    m_cpf = re.search(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b", texto)
+    if m_cpf:
+        dados["cpf"] = m_cpf.group(0)
+
+    # Nome após rótulos comuns
+    m_nome = re.search(
+        r"(?:Nome(?:\s+do\s+Aluno)?|Aluno(?:\(a\))?|Estudante)\s*:\s*([^\n\r]{3,80})",
+        texto,
+        re.IGNORECASE,
+    )
+    if m_nome:
+        dados["aluno_nome"] = m_nome.group(1).strip()
+
+    # Data de nascimento e Data de emissão
+    m_nasc = re.search(
+        r"(?:Data\s+de\s+Nascimento|Nascimento)\s*:\s*(\d{2}[/-]\d{2}[/-]\d{2,4})",
+        texto,
+        re.IGNORECASE,
+    )
+    if m_nasc:
+        dados["data_nascimento"] = m_nasc.group(1)
+
+    m_emis = re.search(
+        r"(?:Data\s+de\s+Emiss[ãa]o|Emitido\s+em)\s*:\s*(\d{2}[/-]\d{2}[/-]\d{2,4})",
+        texto,
+        re.IGNORECASE,
+    )
+    if m_emis:
+        dados["data_emissao"] = m_emis.group(1)
+    else:
+        # fallback para primeira data encontrada fora nascimento
+        datas = re.findall(r"\b\d{2}/\d{2}/\d{4}\b", texto)
+        for d in datas:
+            if d != dados["data_nascimento"]:
+                dados["data_emissao"] = d
+                break
+
+    # Instituição, Curso e Período
+    for campo, padrao in (
+        ("instituicao", r"Institui[çc][ãa]o\s*:\s*([^\n\r]{3,100})"),
+        ("curso", r"Curso\s*:\s*([^\n\r]{3,80})"),
+        ("periodo_letivo", r"Per[íi]odo\s+Letivo\s*:\s*([^\n\r]{2,30})"),
+    ):
+        m = re.search(padrao, texto, re.IGNORECASE)
+        if m:
+            dados[campo] = m.group(1).strip()
+
+    return dados
+
+
+# ---------------------------------------------------------------------------
+# Avaliação de Ancoragem, Validação e Score
+# ---------------------------------------------------------------------------
+
+def _avaliar_resultado(
+    dados_brutos: Dict[str, Any],
+    texto_ocr: str,
+    provedor: str,
+    modelo: str,
+    latencia_ms: float,
+) -> ResultadoKIE:
+    """Aplica ancoragem, validadores e calcula score_confiabilidade."""
+    campos_avaliados: Dict[str, Dict[str, Any]] = {}
+    pontos = 0.0
+    total_avaliado = 0.0
+    revisao_forcada = False
+
+    validadores = {
+        "cpf": validar_cpf,
+        "data_nascimento": validar_data,
+        "data_emissao": validar_data,
+    }
+
+    for campo in CAMPOS_ESCALARES:
+        valor = dados_brutos.get(campo)
+        if isinstance(valor, str) and valor.strip().lower() in ("null", "none", ""):
+            valor = None
+
+        ancorado = verificar_ancoragem(valor, texto_ocr)
+        valido: Optional[bool] = validadores[campo](valor) if campo in validadores else None
+
+        # Validar CNPJ se aparecer no campo instituicao
+        if campo == "instituicao" and valor:
+            m_cnpj = re.search(r"\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}", str(valor))
+            if m_cnpj:
+                valido = validar_cnpj(m_cnpj.group(0))
+
+        campos_avaliados[campo] = CampoExtraido(
+            valor=valor,
+            ancorado=ancorado,
+            valido=valido,
+        ).to_dict()
+
+        if valor is not None:
+            total_avaliado += 1.0
+            peso_campo = 1.0
+            if not ancorado:
+                peso_campo -= 0.7
+                if campo in CAMPOS_CRITICOS:
+                    revisao_forcada = True
+            if valido is False:
+                peso_campo -= 0.5
+                if campo in CAMPOS_CRITICOS:
+                    revisao_forcada = True
+            pontos += max(0.0, peso_campo)
+
+    # Disciplinas
+    disciplinas_raw = dados_brutos.get("disciplinas") or []
+    disciplinas_avaliadas: List[Dict[str, Any]] = []
+    if isinstance(disciplinas_raw, list):
+        for item in disciplinas_raw:
+            if not isinstance(item, dict):
+                continue
+            nome = item.get("nome")
+            nota = item.get("nota")
+            ch = item.get("carga_horaria")
+            freq = item.get("frequencia")
+
+            anc_nome = verificar_ancoragem(nome, texto_ocr)
+            anc_nota = verificar_ancoragem(nota, texto_ocr, numerico=True)
+            val_nota = validar_nota(nota)
+
+            disciplinas_avaliadas.append({
+                "nome": CampoExtraido(nome, anc_nome).to_dict(),
+                "nota": CampoExtraido(nota, anc_nota, val_nota).to_dict(),
+                "carga_horaria": CampoExtraido(ch, verificar_ancoragem(ch, texto_ocr)).to_dict(),
+                "frequencia": CampoExtraido(freq, verificar_ancoragem(freq, texto_ocr)).to_dict(),
+            })
+
+            if nome is not None:
+                total_avaliado += 0.5
+                pontos += 0.5 if (anc_nome and anc_nota and val_nota is not False) else 0.1
+
+    score = round(pontos / total_avaliado, 3) if total_avaliado > 0 else 0.0
+    precisa_revisao = revisao_forcada or (score < 0.8) or (total_avaliado == 0)
+
+    return ResultadoKIE(
+        campos=campos_avaliados,
+        disciplinas=disciplinas_avaliadas,
+        score_confiabilidade=score,
+        precisa_revisao=precisa_revisao,
+        provedor=provedor,
+        modelo=modelo,
+        latencia_ms=round(latencia_ms, 2),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Função Pública Principal
+# ---------------------------------------------------------------------------
+
+def extrair_campos(
+    texto: str,
+    tipo: Optional[str] = None,
+    doc_id: Optional[int] = None,
+    db_path: Optional[str] = None,
+) -> ResultadoKIE:
+    """Extrai campos estruturados de documento escolar usando LLM local-first ou fallback regex."""
+    t0 = time.perf_counter()
+    dados_brutos: Optional[Dict[str, Any]] = None
+    provedor = "regex"
+    modelo = "deterministico"
+
+    if texto and texto.strip():
+        try:
+            from .llm_router import completar
+
+            prompt = _montar_prompt_kie(texto, tipo=tipo)
+            resp = completar(
+                prompt=prompt,
+                system="Você é um extrator rigoroso de dados acadêmicos em JSON. Nunca invente valores.",
+                sensivel=True,
+                etapa="kie",
+                doc_id=doc_id,
+                max_tokens=900,
+                temperatura=0.0,
+            )
+
+            if resp and resp.status == "ok" and resp.texto:
+                parsed = _extrair_primeiro_json(resp.texto)
+                if parsed is None:
+                    # Uma tentativa de reparo se o JSON veio inválido
+                    resp_reparo = completar(
+                        prompt=(
+                            "O JSON abaixo está malformado. Corrija-o e retorne APENAS um objeto JSON válido:\n\n"
+                            f"{resp.texto}"
+                        ),
+                        sensivel=True,
+                        etapa="kie_reparo",
+                        doc_id=doc_id,
+                        max_tokens=900,
+                        temperatura=0.0,
+                    )
+                    if resp_reparo and resp_reparo.status == "ok" and resp_reparo.texto:
+                        parsed = _extrair_primeiro_json(resp_reparo.texto)
+
+                if parsed is not None:
+                    dados_brutos = parsed
+                    provedor = resp.provedor
+                    modelo = resp.modelo
+        except Exception as e:
+            logger.debug("LLM indisponível no KIE, usando fallback regex: %s", e)
+
+    if dados_brutos is None:
+        dados_brutos = _extrair_por_regex(texto or "", tipo=tipo)
+        provedor = "regex"
+        modelo = "deterministico"
+
+    latencia_ms = (time.perf_counter() - t0) * 1000.0
+    resultado = _avaliar_resultado(
+        dados_brutos=dados_brutos,
+        texto_ocr=texto or "",
+        provedor=provedor,
+        modelo=modelo,
+        latencia_ms=latencia_ms,
+    )
+
+    # Persistência em extracoes_kie e metricas
+    try:
+        from . import db_metricas, metricas
+        db_metricas.salvar_extracao_kie(
+            doc_id=doc_id,
+            json_dados=json.dumps(resultado.to_dict(), ensure_ascii=False),
+            score=resultado.score_confiabilidade,
+            precisa_revisao=resultado.precisa_revisao,
+            provedor=resultado.provedor,
+            modelo=resultado.modelo,
+            latencia_ms=resultado.latencia_ms,
+            db_path=db_path,
+        )
+        metricas.registrar(
+            etapa="kie",
+            provedor=resultado.provedor,
+            modelo=resultado.modelo,
+            doc_id=doc_id,
+            latencia_ms=resultado.latencia_ms,
+            status="ok",
+            extra={
+                "score": resultado.score_confiabilidade,
+                "precisa_revisao": resultado.precisa_revisao,
+            },
+        )
+    except Exception as e:
+        logger.debug("Falha ao persistir KIE (ignorado): %s", e)
+
+    return resultado

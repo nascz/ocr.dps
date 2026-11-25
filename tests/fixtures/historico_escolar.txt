@@ -1,0 +1,21 @@
+DOCUMENTO FICTÍCIO PARA TESTE
+
+UNIVERSIDADE DO ESTADO DE MATO GROSSO - UNEMAT
+HISTÓRICO ESCOLAR
+
+Nome do Aluno: João Carlos da Silva Neto
+CPF: 529.982.247-25
+Data de Nascimento: 15/03/2000
+Curso: Ciência da Computação
+Instituição: UNEMAT - Campus Barra do Bugres
+Período Letivo: 2024/1
+Data de Emissão: 20/06/2024
+
+DISCIPLINAS CURSADAS
+
+Cálculo I                    8.5    60h    100%
+Algoritmos e Programação     9.0    80h     95%
+Física I                     7.0    60h     90%
+Introdução à Computação      8.0    40h    100%
+
+Coeficiente de Rendimento: 8.12

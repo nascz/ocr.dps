@@ -148,6 +148,67 @@ def _classificar_por_padrao(texto: str, nome_arquivo: str = "") -> Tuple[str, fl
                 r"válido até", r"valid until", r"emissor", r"issuer"
             ],
             "peso": 0.84
+        },
+        "histórico escolar": {
+            "keywords": [
+                r"hist[óo]rico\s+escolar", r"hist[óo]rico\s+acad[êe]mico",
+                r"grade\s+curricular", r"coeficiente\s+de\s+rendimento",
+                r"unidades?\s+curriculares?", r"componentes?\s+curriculares?",
+                r"integraliza[çc][ãa]o"
+            ],
+            "peso": 0.98
+        },
+        "declaração de matrícula": {
+            "keywords": [
+                r"declara[çc][ãa]o\s+de\s+matr[íi]cula", r"atestado\s+de\s+matr[íi]cula",
+                r"comprovante\s+de\s+matr[íi]cula", r"regularmente\s+matriculado",
+                r"v[íi]nculo\s+acad[êe]mico"
+            ],
+            "peso": 0.96
+        },
+        "boletim": {
+            "keywords": [
+                r"boletim\s+escolar", r"boletim\s+de\s+notas",
+                r"quadro\s+de\s+notas", r"m[ée]dia\s+final",
+                r"aproveitamento\s+escolar", r"rendimento\s+escolar"
+            ],
+            "peso": 0.95
+        },
+        "certificado de conclusão": {
+            "keywords": [
+                r"certificado\s+de\s+conclus[ãa]o", r"certificamos\s+que",
+                r"concluiu\s+o\s+curso", r"conclus[ãa]o\s+de\s+curso",
+                r"outorga\s+de\s+grau"
+            ],
+            "peso": 0.95
+        },
+        "diploma": {
+            "keywords": [
+                r"diploma", r"rep[úu]blica\s+federativa\s+do\s+brasil",
+                r"minist[ée]rio\s+da\s+educa[çc][ãa]o", r"conferir\s+o\s+grau"
+            ],
+            "peso": 0.95
+        },
+        "declaração de frequência": {
+            "keywords": [
+                r"declara[çc][ãa]o\s+de\s+frequ[êe]ncia", r"atestado\s+de\s+frequ[êe]ncia",
+                r"frequ[êe]ncia\s+escolar", r"assiduidade"
+            ],
+            "peso": 0.94
+        },
+        "ata de resultados": {
+            "keywords": [
+                r"ata\s+de\s+resultados", r"ata\s+final",
+                r"conselho\s+de\s+classe", r"reuni[ãa]o\s+de\s+avalia[çc][ãa]o"
+            ],
+            "peso": 0.94
+        },
+        "requerimento acadêmico": {
+            "keywords": [
+                r"requerimento\s+acad[êe]mico", r"solicita[çc][ãa]o\s+de\s+matr[íi]cula",
+                r"aproveitamento\s+de\s+estudos", r"trancamento\s+de\s+matr[íi]cula"
+            ],
+            "peso": 0.93
         }
     }
     
@@ -239,6 +300,48 @@ Confiança: 0.0-1.0 (1.0 = 100% seguro)"""
         return ("desconhecido", 0.2)
 
 
+MAPA_MACRO_CATEGORIAS: Dict[str, str] = {
+    # Acadêmico / Escolar
+    "histórico escolar": "Acadêmico / Escolar",
+    "declaração de matrícula": "Acadêmico / Escolar",
+    "boletim": "Acadêmico / Escolar",
+    "boletim/notas": "Acadêmico / Escolar",
+    "certificado de conclusão": "Acadêmico / Escolar",
+    "diploma": "Acadêmico / Escolar",
+    "declaração de frequência": "Acadêmico / Escolar",
+    "ata de resultados": "Acadêmico / Escolar",
+    "requerimento acadêmico": "Acadêmico / Escolar",
+    "artigo": "Acadêmico / Escolar",
+    "livro": "Acadêmico / Escolar",
+
+    # Financeiro / Fiscal
+    "fatura": "Financeiro / Fiscal",
+    "recibo": "Financeiro / Fiscal",
+    "nota fiscal": "Financeiro / Fiscal",
+
+    # Jurídico / Legal
+    "contrato": "Jurídico / Legal",
+    "autorização": "Jurídico / Legal",
+
+    # Recursos Humanos
+    "currículo": "Recursos Humanos",
+
+    # Administrativo / Geral
+    "relatório": "Administrativo / Geral",
+    "formulário": "Administrativo / Geral",
+    "outros": "Administrativo / Geral",
+    "desconhecido": "Administrativo / Geral",
+}
+
+
+def obter_macro_categoria(tipo: str) -> str:
+    """Retorna a macro-categoria padronizada para um tipo de documento."""
+    if not tipo:
+        return "Administrativo / Geral"
+    tipo_norm = tipo.strip().lower()
+    return MAPA_MACRO_CATEGORIAS.get(tipo_norm, "Administrativo / Geral")
+
+
 def obter_icone_tipo(tipo_documento: str) -> str:
     """Retorna emoji apropriado para cada tipo."""
     iconos = {
@@ -251,6 +354,14 @@ def obter_icone_tipo(tipo_documento: str) -> str:
         "livro": "📚",
         "formulário": "✍️",
         "autorização": "✅",
+        "histórico escolar": "📜",
+        "declaração de matrícula": "🎓",
+        "boletim": "📋",
+        "certificado de conclusão": "🎖️",
+        "diploma": "🏆",
+        "declaração de frequência": "📅",
+        "ata de resultados": "📑",
+        "requerimento acadêmico": "📝",
         "outros": "📁",
         "desconhecido": "❓"
     }
