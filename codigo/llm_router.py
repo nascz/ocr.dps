@@ -233,6 +233,8 @@ class ProvedorOllama(ProvedorLLM):
                 "num_predict": max_tokens
             }
         }
+        if "qwen3" in modelo.lower():
+            payload["think"] = False
         r = httpx.post(f"{clean_url}/api/chat", json=payload, timeout=timeout)
         r.raise_for_status()
         data = r.json()
@@ -510,7 +512,7 @@ def completar(
     if isinstance(cadeia_config, str):
         cadeia_config = [c.strip() for c in cadeia_config.split(",") if c.strip()]
 
-    timeout_local = float(get_config_value("timeout_local_s", 25.0))
+    timeout_local = float(get_config_value("timeout_local_s", 60.0))
     timeout_nuvem = float(get_config_value("timeout_nuvem_s", 30.0))
 
     privado_ativo = modo_privado()
