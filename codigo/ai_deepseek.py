@@ -1,153 +1,149 @@
 """
-Camada fina para usar modelos DeepSeek (ou outro endpoint OpenAI-compatible).
-
-Requisitos:
-- Defina a variável de ambiente `DEEPSEEK_API_KEY`.
-- Opcional: `DEEPSEEK_BASE_URL` (padrão: https://api.deepseek.com/v1).
-- Opcional: `DEEPSEEK_MODEL` (padrão: deepseek-chat).
-
-Fallback: se o cliente não puder ser construído (chave ausente ou pacote não
-instalado), as funções retornam None e o chamador decide o que fazer.
+Camada de integração e compatibilidade para modelos LLM.
+Delega chamadas para o roteador unificado local-first (llm_router.py).
+Preserva todas as funções públicas legadas.
 """
+
+from __future__ import annotations
+
+import logging
 import os
-from typing import Optional, List, Dict
+import time
+from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+# Cache de checagem para compatibilidade
+_PROVIDER_CACHE: Dict[str, Any] = {
+    "provedor": None,
+    "modelo": None,
+    "tipo": None,
+    "externo": False,
+    "timestamp": 0.0
+}
+CACHE_TTL = 30.0
+
+
+def get_ollama_status() -> bool:
+    """Verifica se Ollama local está online (com cache de 30s)."""
+    try:
+        from .llm_router import _checar_ollama
+        ollama_url = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+        return _checar_ollama(ollama_url)
+    except Exception:
+        return False
+
+
+def get_active_provider_info() -> Dict[str, Any]:
+    """Retorna informações sobre o primeiro provedor ativo na cadeia."""
+    now = time.time()
+    if _PROVIDER_CACHE["provedor"] and (now - _PROVIDER_CACHE["timestamp"] < CACHE_TTL):
+        return _PROVIDER_CACHE
+
+    try:
+        from .llm_router import status_provedores
+        status_lista = status_provedores()
+        for p in status_lista:
+            if p.get("disponivel"):
+                info = {
+                    "provedor": p["nome"],
+                    "modelo": "ativo",
+                    "tipo": p["tipo"],
+                    "externo": p["externo"],
+                    "timestamp": now
+                }
+                _PROVIDER_CACHE.update(info)
+                return info
+    except Exception as e:
+        logger.debug("Erro ao consultar status_provedores: %s", e)
+
+    info = {
+        "provedor": "Nenhum",
+        "modelo": "-",
+        "tipo": "indisponivel",
+        "externo": False,
+        "timestamp": now
+    }
+    _PROVIDER_CACHE.update(info)
+    return info
 
 
 def _build_client():
-    """Tenta em ordem: Groq API > OLLAMA local > DeepSeek API."""
+    """Retorna cliente OpenAI-compatible conectado ao provedor ativo sem chamadas espúrias."""
     try:
         from openai import OpenAI
         import httpx
     except ImportError:
         return None
 
-    # 1. Tentar Groq API primeiro (grátis e rápido)
-    groq_key = os.getenv("GROQ_API_KEY")
-    if groq_key:
-        try:
-            from openai import OpenAI
-            client = OpenAI(api_key=groq_key, base_url="https://api.groq.com/openai/v1")
-            # Test connection
-            client.chat.completions.create(
-                model="mixtral-8x7b-32768",
-                messages=[{"role": "user", "content": "test"}],
-                max_tokens=1
-            )
-            print("✅ Usando Groq API (Mixtral-8x7b)")
-            return client
-        except Exception as e:
-            print(f"⚠️ Groq falhou: {e}")
-
-    # 2. Tentar OLLAMA local (localhost:11434)
-    ollama_url = os.getenv("OLLAMA_HOST", "http://localhost:11434/v1")
     try:
-        http_client = httpx.Client(
-            base_url=ollama_url,
-            follow_redirects=True,
-            timeout=5.0
-        )
-        client = OpenAI(api_key="ollama", base_url=ollama_url, http_client=http_client)
-        # Test OLLAMA connection
-        client.chat.completions.create(
-            model="mistral",
-            messages=[{"role": "user", "content": "test"}],
-            max_tokens=1
-        )
-        print("✅ Usando OLLAMA local (Mistral)")
-        return client
+        from .config import load_config, get_api_key
+        cfg = load_config() or {}
     except Exception:
-        pass
+        cfg = {}
 
-    # 3. Fallback: DeepSeek API (se tiver crédito)
-    api_key = os.getenv("DEEPSEEK_API_KEY")
-    if not api_key:
-        print("❌ Nenhuma IA configurada. Configure GROQ_API_KEY ou OLLAMA_HOST")
-        return None
-
-    base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
-    
-    try:
-        http_client = httpx.Client(
-            base_url=base_url,
-            follow_redirects=True,
-            timeout=30.0
-        )
-        print("✅ Usando DeepSeek API")
-        return OpenAI(api_key=api_key, base_url=base_url, http_client=http_client)
-    except Exception:
-        return None
-
-
-def _get_model_name() -> str:
-    """Detecta qual modelo usar baseado em qual serviço está disponível."""
-    # Tentar Groq
-    groq_key = os.getenv("GROQ_API_KEY")
-    if groq_key:
+    ollama_url = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434/v1")
+    if get_ollama_status():
         try:
-            from openai import OpenAI
-            client = OpenAI(api_key=groq_key, base_url="https://api.groq.com/openai/v1")
-            client.chat.completions.create(model="mixtral-8x7b-32768", messages=[{"role": "user", "content": "test"}], max_tokens=1)
-            return "mixtral-8x7b-32768"
+            http_client = httpx.Client(base_url=ollama_url, timeout=30.0)
+            return OpenAI(api_key="ollama", base_url=ollama_url, http_client=http_client)
         except Exception:
             pass
-    
-    # Tentar OLLAMA
-    ollama_url = os.getenv("OLLAMA_HOST", "http://localhost:11434/v1")
+
+    groq_key = os.getenv("GROQ_API_KEY") or cfg.get("groq_api_key")
+    if groq_key and str(groq_key).strip():
+        try:
+            return OpenAI(api_key=str(groq_key).strip(), base_url="https://api.groq.com/openai/v1")
+        except Exception:
+            pass
+
+    deepseek_key = os.getenv("DEEPSEEK_API_KEY") or cfg.get("deepseek_api_key")
+    if deepseek_key and str(deepseek_key).strip():
+        try:
+            base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+            http_client = httpx.Client(base_url=base_url, timeout=30.0)
+            return OpenAI(api_key=str(deepseek_key).strip(), base_url=base_url, http_client=http_client)
+        except Exception:
+            pass
+
+    openai_key = os.getenv("OPENAI_API_KEY") or cfg.get("openai_api_key")
+    if openai_key and str(openai_key).strip():
+        try:
+            return OpenAI(api_key=str(openai_key).strip())
+        except Exception:
+            pass
+
+    return None
+
+
+def run_completion(
+    prompt: str,
+    system: Optional[str] = None,
+    model: Optional[str] = None
+) -> Optional[str]:
+    """Executa completion delegando ao llm_router unificado."""
+    if not prompt or not prompt.strip():
+        return ""
+
     try:
-        from openai import OpenAI
-        import httpx
-        http_client = httpx.Client(base_url=ollama_url, follow_redirects=True, timeout=5.0)
-        client = OpenAI(api_key="ollama", base_url=ollama_url, http_client=http_client)
-        client.chat.completions.create(model="mistral", messages=[{"role": "user", "content": "test"}], max_tokens=1)
-        return "mistral"
-    except Exception:
-        pass
-    
-    # Fallback: DeepSeek
-    return "deepseek-chat"
-
-
-def run_completion(prompt: str, system: Optional[str] = None, model: Optional[str] = None) -> Optional[str]:
-    """Executa um completion de chat no endpoint DeepSeek/OpenAI compatível.
-    
-    Args:
-        prompt: Prompt do usuário
-        system: Instruções de sistema (opcional)
-        model: Modelo a usar (opcional)
-        
-    Returns:
-        Resposta do modelo ou None se falhar
-    """
-    client = _build_client()
-    if client is None:
-        return None
-
-    mdl = model or _get_model_name()
-    try:
-        resp = client.chat.completions.create(
-            model=mdl,
-            messages=[
-                {"role": "system", "content": system or "You are a helpful assistant."},
-                {"role": "user", "content": prompt},
-            ],
-            temperature=0.2,
+        from .llm_router import completar
+        res = completar(
+            prompt=prompt,
+            system=system,
+            sensivel=False,
+            etapa="completion_geral"
         )
-        return (resp.choices[0].message.content or "").strip()
-    except (ConnectionError, ValueError) as e:
+        if res and res.status == "ok":
+            return res.texto
+        return res.texto if res else None
+    except Exception as e:
+        logger.warning("Erro em run_completion via roteador: %s", e)
         return None
 
 
 def translate_with_deepseek(text: str, target_lang: str = "en") -> Optional[str]:
-    """Pede para o modelo traduzir o texto. Retorna None se indisponível.
-    
-    Args:
-        text: Texto a traduzir
-        target_lang: Língua alvo (padrão: en)
-        
-    Returns:
-        Texto traduzido ou None se falhar
-    """
-    if not text.strip():
+    """Tradução com modelo LLM via roteador."""
+    if not text or not text.strip():
         return ""
 
     prompt = (
@@ -157,66 +153,72 @@ def translate_with_deepseek(text: str, target_lang: str = "en") -> Optional[str]
     return run_completion(prompt, system="You translate text accurately and concisely.")
 
 
+def translate_text(text: str, target_lang: str = "en") -> Optional[str]:
+    """Alias padronizado para translate_with_deepseek."""
+    return translate_with_deepseek(text, target_lang=target_lang)
+
+
 def run_completion_com_historico(
-    prompt: str = "", 
+    prompt: str = "",
     sessao_id: Optional[str] = None,
-    sistema: Optional[str] = None, 
+    sistema: Optional[str] = None,
     model: Optional[str] = None,
-    max_tokens_resposta: int = 1000
+    max_tokens_resposta: int = 600
 ) -> Optional[str]:
     """
-    Executa completion com histórico de conversa (memória).
-    
-    Se sessao_id for fornecido, recupera histórico anterior e envia como contexto.
-    Se prompt vazio, continua a conversa usando apenas o histórico.
-    
-    Args:
-        prompt: Mensagem do usuário (pode ser vazio)
-        sessao_id: ID da sessão (para recuperar histórico)
-        sistema: Prompt de sistema customizado
-        model: Modelo a usar (default: deepseek-chat)
-        max_tokens_resposta: Limite de tokens na resposta
-        
-    Returns:
-        Resposta da IA ou None se falhar
+    Executa completion com histórico recuperado da memória.
+    Corrige duplicação: se a última mensagem do histórico já for user com mesmo prompt, não adiciona novamente.
     """
-    client = _build_client()
-    if client is None:
-        return None
-    
-    import sqlite3
-    
-    # Montar lista de mensagens
-    messages: List[Dict] = []
-    
-    # Adicionar histórico se sessao_id foi fornecido
+    messages: List[Dict[str, str]] = []
+
     if sessao_id:
         try:
-            from codigo.memory import ConversaAI
+            from .memory import ConversaAI
             conversa = ConversaAI(sessao_id)
             historico = conversa.obter_historico(ultimas_n=10)
             messages.extend(historico)
-        except (ImportError, ModuleNotFoundError, sqlite3.Error):
-            pass
-    
-    # Adicionar prompt atual se não vazio
-    if prompt.strip():
-        messages.append({"role": "user", "content": prompt})
-    elif not messages:
-        # Se não há prompt E não há histórico, retorna erro
-        return None
-    
-    mdl = model or _get_model_name()
-    
-    try:
-        resp = client.chat.completions.create(
-            model=mdl,
-            messages=messages,
-            temperature=0.3,
-            max_tokens=max_tokens_resposta,
+        except Exception:
+            conversa = None
+    else:
+        conversa = None
+
+    # Correção do bug de duplicação
+    prompt_limpo = (prompt or "").strip()
+    if prompt_limpo:
+        ja_existe_no_fim = (
+            bool(messages)
+            and messages[-1].get("role") == "user"
+            and messages[-1].get("content", "").strip() == prompt_limpo
         )
-        return (resp.choices[0].message.content or "").strip()
-    except (ConnectionError, ValueError, AttributeError) as e:
+        if not ja_existe_no_fim:
+            messages.append({"role": "user", "content": prompt_limpo})
+            if conversa:
+                try:
+                    conversa.adicionar_mensagem(prompt_limpo, role="user")
+                except Exception:
+                    pass
+    elif not messages:
+        return None
+
+    try:
+        from .llm_router import completar
+        res = completar(
+            messages=messages,
+            system=sistema,
+            sensivel=True,
+            etapa="chat_historico",
+            max_tokens=max_tokens_resposta
+        )
+        if res and res.texto:
+            if conversa and res.status == "ok":
+                try:
+                    conversa.adicionar_mensagem(res.texto, role="assistant")
+                except Exception:
+                    pass
+            return res.texto
+        return None
+    except Exception as e:
+        logger.warning("Erro em run_completion_com_historico: %s", e)
         return None
 
 
@@ -225,89 +227,34 @@ def run_completion_com_contexto(
     sessao_id: str = "default",
     sistema: Optional[str] = None,
     db_path: Optional[str] = None,
-    max_tokens_resposta: int = 1000
+    max_tokens_resposta: int = 600
 ) -> Optional[str]:
     """
-    Completion com histórico + busca semântica nos documentos.
-    
-    Integra: chat history + chunks relevantes do BD.
-    
-    Args:
-        prompt: Mensagem do usuário
-        sessao_id: ID da sessão
-        sistema: Prompt de sistema customizado
-        db_path: Caminho do BD (detecta automaticamente)
-        max_tokens_resposta: Limite de tokens
-        
-    Returns:
-        Resposta da IA contextualizada com docs
+    Completion com contexto documental via RAG ou busca semântica.
+    Garante sensivel=True para proteger dados de alunos.
     """
     if not prompt or not prompt.strip():
         return None
-    
-    client = _build_client()
-    if client is None:
-        return None
-    
-    import sqlite3
-    
-    # Detectar caminho do BD se não fornecido
-    if db_path is None:
-        db_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.ocr_documentos.db')
-    
-    # Montar mensagens
-    messages: List[Dict] = []
-    
-    # 1. Buscar chunks relevantes via busca semântica
-    chunks_contexto = []
+
+    # 1. Tentar via pipeline RAG estruturado
     try:
-        from .semantic_search import buscar_chunks_relevantes
-        chunks = buscar_chunks_relevantes(prompt, db_path=db_path, top_k=3)
-        chunks_contexto = [chunk for chunk, score in chunks]
+        from .rag import responder
+        res = responder(pergunta=prompt, db_path=db_path)
+        if res and res.texto:
+            try:
+                from .memory import ConversaAI
+                conversa = ConversaAI(sessao_id)
+                conversa.adicionar_mensagem(res.texto, role="assistant")
+            except Exception:
+                pass
+            return res.texto
     except Exception as e:
-        print(f"⚠️ Busca semântica falhou: {e}")
-    
-    # 2. Montar contexto do sistema
-    sistema_final = sistema or "Você é um assistente útil."
-    if chunks_contexto:
-        contexto_docs = "\n\n".join([f"📄 {chunk[:200]}..." for chunk in chunks_contexto])
-        sistema_final += f"\n\nContexto de documentos OCR:\n{contexto_docs}"
-    
-    messages.append({"role": "system", "content": sistema_final})
-    
-    # 3. Adicionar histórico
-    try:
-        from .memory import ConversaAI
-        conversa = ConversaAI(sessao_id)
-        historico = conversa.obter_historico(ultimas_n=5)
-        messages.extend(historico)
-    except (ImportError, ModuleNotFoundError, sqlite3.Error):
-        pass
-    
-    # 4. Adicionar prompt atual
-    messages.append({"role": "user", "content": prompt})
-    
-    # 5. Executar completion
-    mdl = _get_model_name()
-    
-    try:
-        resp = client.chat.completions.create(
-            model=mdl,
-            messages=messages,
-            temperature=0.3,
-            max_tokens=max_tokens_resposta,
-        )
-        resposta = (resp.choices[0].message.content or "").strip()
-        
-        # Salvar na memória se disponível
-        try:
-            from .memory import ConversaAI
-            conversa = ConversaAI(sessao_id)
-            conversa.adicionar_mensagem(prompt, resposta)
-        except Exception:
-            pass
-        
-        return resposta
-    
-    except (ConnectionError, ValueError, AttributeError) as e:
-        return None
+        logger.debug("RAG responder fallback: %s", e)
+
+    # 2. Fallback via histórico contextual
+    return run_completion_com_historico(
+        prompt=prompt,
+        sessao_id=sessao_id,
+        sistema=sistema or "Você é um assistente útil e analítico para documentos acadêmicos.",
+        max_tokens_resposta=max_tokens_resposta
+    )
