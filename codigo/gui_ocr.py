@@ -33,17 +33,16 @@ apply_customtkinter_theme(ctk)
 class OCRguiModerna:
     def __init__(self, root):
         self.root = root
-        self.root.title("Sistema OCR - Processamento de Documentos")
-        # padrão para janelas mais compactas e melhor escalonamento em telas menores
-        self.root.geometry("1000x640")
-        self.root.minsize(850, 520)
+        self.root.title("Sistema OCR - Extração, Classificação e Busca Semântica")
+        self.root.geometry("1120x700")
+        self.root.minsize(920, 580)
         # Centralizar a janela para melhor UX
         try:
             self.root.update_idletasks()
             screen_width = self.root.winfo_screenwidth()
             screen_height = self.root.winfo_screenheight()
-            win_w = 1000
-            win_h = 640
+            win_w = 1120
+            win_h = 700
             x = (screen_width // 2) - (win_w // 2)
             y = (screen_height // 2) - (win_h // 2)
             self.root.geometry(f"{win_w}x{win_h}+{x}+{y}")
@@ -115,26 +114,29 @@ class OCRguiModerna:
         
         subtitle_label = ctk.CTkLabel(
             left_header,
-            text="Processamento Inteligente de Documentos",
+            text="Pré-Análise Óptica, Classificação Multiclasse e RAG Local-First",
             font=("Segoe UI", 10),
             text_color=PALETA["texto_secundario"]
         )
         subtitle_label.pack(anchor="w")
         
-        # Lado direito: Versão + Botão Update
+        # Lado direito: Badge IA Local + Versão + Botão Update alinhados
         right_header = ctk.CTkFrame(header_content, fg_color="transparent")
         right_header.pack(side="right", fill="y")
-        
-        version_label = ctk.CTkLabel(
-            right_header,
-            text=f"v{__version__}",
-            font=("Segoe UI", 9),
-            text_color=PALETA["texto_secundario"]
+
+        top_right_row = ctk.CTkFrame(right_header, fg_color="transparent")
+        top_right_row.pack(anchor="e", pady=(6, 0))
+
+        self.lbl_llm_status = ctk.CTkLabel(
+            top_right_row,
+            text="IA Local: verificando...",
+            font=("Consolas", 9, "bold"),
+            text_color=PALETA["texto_secundario"],
         )
-        version_label.pack(pady=2)
-        
+        self.lbl_llm_status.pack(side="left", padx=(0, 12))
+
         self.update_btn = ctk.CTkButton(
-            right_header,
+            top_right_row,
             text="Verificar Atualizações",
             font=("Segoe UI", 9),
             fg_color=PALETA["botao_secundario"],
@@ -144,17 +146,54 @@ class OCRguiModerna:
             border_color=PALETA["borda_aero"],
             corner_radius=5,
             command=self.verificar_atualizacoes,
-            height=28,
-            width=155
+            height=26,
+            width=150
         )
-        self.update_btn.pack(pady=2)
+        self.update_btn.pack(side="left", padx=(0, 10))
+
+        version_label = ctk.CTkLabel(
+            top_right_row,
+            text=f"v{__version__}",
+            font=("Consolas", 9),
+            text_color=PALETA["texto_terciario"]
+        )
+        version_label.pack(side="left")
         
         # Container com abas
         self.tab_container = ctk.CTkFrame(self.main_frame, fg_color=PALETA["fundo_escuro"])
-        self.tab_container.pack(fill="both", expand=True, padx=15, pady=15)
+        self.tab_container.pack(fill="both", expand=True, padx=14, pady=(12, 8))
+
+        # Rodapé de status discreto
+        self.status_bar = ctk.CTkFrame(
+            self.main_frame,
+            height=26,
+            fg_color=PALETA["header"],
+            corner_radius=0,
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+        )
+        self.status_bar.pack(fill="x", side="bottom")
+        self.status_bar.pack_propagate(False)
+
+        self.lbl_footer_left = ctk.CTkLabel(
+            self.status_bar,
+            text=f"Entrada: {self.imagens_dir}",
+            font=("Consolas", 9),
+            text_color=PALETA["texto_secundario"],
+        )
+        self.lbl_footer_left.pack(side="left", padx=14)
+
+        self.lbl_footer_right = ctk.CTkLabel(
+            self.status_bar,
+            text="Base SQLite ativa",
+            font=("Consolas", 9),
+            text_color=PALETA["texto_terciario"],
+        )
+        self.lbl_footer_right.pack(side="right", padx=14)
         
         # Criar abas
         self.criar_abas()
+        self._atualizar_indicadores_status()
     
     def criar_abas(self):
         """Cria as abas da aplicação - APENAS FUNCIONAIS"""
@@ -199,6 +238,27 @@ class OCRguiModerna:
             )
             btn.pack(side="left", padx=5, pady=6)
             self.tab_buttons[tab_name] = btn
+
+        # Switch de Modo Privado (LGPD Local-Only) na barra de abas
+        try:
+            from .llm_router import modo_privado
+            priv_inicial = modo_privado()
+        except Exception:
+            priv_inicial = False
+        self.privado_var = ctk.BooleanVar(value=priv_inicial)
+        self.sw_privado = ctk.CTkSwitch(
+            tab_buttons_frame,
+            text="Modo Privado (Local)",
+            variable=self.privado_var,
+            command=self._alternar_modo_privado,
+            font=("Segoe UI", 9, "bold"),
+            text_color=PALETA["texto_secundario"],
+            progress_color=PALETA["sucesso"],
+            button_color=PALETA["texto_branco"],
+            switch_width=36,
+            switch_height=18,
+        )
+        self.sw_privado.pack(side="right", padx=12)
         
         # Frame para conteúdo das abas
         self.content_frame = ctk.CTkFrame(
@@ -429,6 +489,58 @@ class OCRguiModerna:
                 self.mostrar_historico()
             except Exception:
                 pass
+        self._atualizar_indicadores_status()
+
+    def _alternar_modo_privado(self):
+        try:
+            from .llm_router import definir_modo_privado
+            definir_modo_privado(bool(self.privado_var.get()))
+        except Exception:
+            pass
+
+    def _atualizar_indicadores_status(self):
+        """Atualiza rodapé e badge de conectividade IA local em background sem bloquear a GUI."""
+        try:
+            docs_total = len(self.gerenciador.buscar_documentos())
+            self.lbl_footer_left.configure(text=f"Entrada: {self.imagens_dir}")
+            self.lbl_footer_right.configure(text=f"{docs_total} documento(s) no SQLite")
+        except Exception:
+            pass
+
+        def _check_ia():
+            ativo = False
+            nome = "Offline"
+            try:
+                from .llm_router import status_provedores
+                for p in status_provedores():
+                    if not p.get("externo") and p.get("disponivel"):
+                        ativo = True
+                        nome = p.get("nome", "local")
+                        break
+            except Exception:
+                pass
+
+            def _apply():
+                try:
+                    if ativo:
+                        self.lbl_llm_status.configure(
+                            text=f"IA Local: {nome} [ONLINE]",
+                            text_color=PALETA["sucesso"],
+                        )
+                    else:
+                        self.lbl_llm_status.configure(
+                            text="IA Local: Offline (Fallback Regex)",
+                            text_color=PALETA["atencao"],
+                        )
+                except Exception:
+                    pass
+
+            try:
+                self.root.after(0, _apply)
+            except Exception:
+                pass
+
+        threading.Thread(target=_check_ia, daemon=True).start()
 
     def criar_aba_chat(self):
         """Aba para Chat com IA e RAG"""
@@ -497,7 +609,7 @@ class OCRguiModerna:
         ctk.CTkButton(
             filter_frame,
             text="Mostrar Tudo",
-            font=("Segoe UI", 11, "bold"),
+            font=("Segoe UI", 10, "bold"),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
             text_color=PALETA["texto_principal"],
@@ -505,14 +617,42 @@ class OCRguiModerna:
             border_color=PALETA["borda_aero"],
             corner_radius=5,
             command=self.mostrar_historico,
-            height=34,
-            width=120
-        ).pack(side="left", padx=5)
+            height=32,
+            width=110
+        ).pack(side="left", padx=4)
 
         ctk.CTkButton(
             filter_frame,
-            text="Gerar Relatório",
-            font=("Segoe UI", 11, "bold"),
+            text="Reclassificar Base",
+            font=("Segoe UI", 10, "bold"),
+            fg_color=PALETA["botao_cyan"],
+            hover_color=PALETA["botao_cyan_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            command=self.reclassificar_historico,
+            height=32,
+            width=135
+        ).pack(side="left", padx=4)
+
+        ctk.CTkButton(
+            filter_frame,
+            text="Exportar CSV",
+            font=("Segoe UI", 10, "bold"),
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            command=lambda: exportar_para_csv(self.gerenciador, self.resultados_dir) and messagebox.showinfo("Exportado", f"CSV salvo em:\n{self.resultados_dir}"),
+            height=32,
+            width=110
+        ).pack(side="left", padx=4)
+
+        ctk.CTkButton(
+            filter_frame,
+            text="Relatório",
+            font=("Segoe UI", 10, "bold"),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
             text_color=PALETA["texto_principal"],
@@ -520,9 +660,9 @@ class OCRguiModerna:
             border_color=PALETA["borda_aero"],
             corner_radius=5,
             command=self.exibir_relatorio_estatisticas,
-            height=34,
-            width=130
-        ).pack(side="left", padx=5)
+            height=32,
+            width=95
+        ).pack(side="left", padx=4)
         
         # Tabela de histórico
         self.texto_historico = scrolledtext.ScrolledText(
@@ -669,28 +809,48 @@ class OCRguiModerna:
         except Exception as e:
             messagebox.showerror("Erro", f"Erro ao gerar relatório: {e}")
 
+    def reclassificar_historico(self):
+        """Reclassifica todos os documentos do banco com as novas classes documentais."""
+        try:
+            res = self.gerenciador.reclassificar_todos(usar_ia_local=False)
+            self.mostrar_historico()
+            messagebox.showinfo(
+                "Reclassificação Concluída",
+                f"Total analisado: {res['total']} documento(s)\n"
+                f"Classes atualizadas: {res['alterados']} documento(s)",
+            )
+        except Exception as e:
+            messagebox.showerror("Erro", f"Erro ao reclassificar: {e}")
+
+    def _formatar_linhas_historico(self, documentos):
+        header = f"{'ID':<5} {'Arquivo':<34} {'Classe Detectada':<26} {'Conf.':<8} {'Data Processamento':<20}\n"
+        header += "-" * 98 + "\n"
+        linhas = [header]
+        for doc in documentos:
+            if len(doc) >= 4:
+                arq = str(doc[1] or "")
+                if len(arq) > 32:
+                    arq = arq[:29] + "..."
+                tipo = str(doc[2] or "")[:24]
+                prec = float(doc[4] or 0.0) if len(doc) >= 5 else 0.0
+                prec_str = f"{prec:.1f}%" if prec > 0 else "-"
+                data_s = str(doc[3] or "")[:19]
+                linhas.append(f"{str(doc[0]):<5} {arq:<34} {tipo:<26} {prec_str:<8} {data_s:<20}\n")
+        return "".join(linhas)
+
     def mostrar_historico(self):
         """Mostra histórico"""
         if not hasattr(self, 'texto_historico'):
             return
         
         self.texto_historico.delete("1.0", "end")
-        
         documentos = self.gerenciador.buscar_documentos()
         
         if not documentos:
             self.texto_historico.insert("end", "Nenhum documento no histórico\n")
             return
         
-        # Cabeçalho
-        header = f"{'ID':<5} {'Arquivo':<30} {'Tipo':<15} {'Data':<20}\n"
-        header += "-" * 70 + "\n"
-        self.texto_historico.insert("end", header)
-        
-        for doc in documentos:
-            if len(doc) >= 4:
-                line = f"{doc[0]:<5} {doc[1]:<30} {doc[2]:<15} {doc[3]:<20}\n"
-                self.texto_historico.insert("end", line)
+        self.texto_historico.insert("end", self._formatar_linhas_historico(documentos))
     
     def filtrar_historico(self):
         """Filtra histórico"""
@@ -704,21 +864,13 @@ class OCRguiModerna:
             return
         
         self.texto_historico.delete("1.0", "end")
-        
         documentos = self.gerenciador.buscar_documentos(tipo)
         
         if not documentos:
             self.texto_historico.insert("end", f"Nenhum documento do tipo '{tipo}'\n")
             return
         
-        header = f"{'ID':<5} {'Arquivo':<30} {'Tipo':<15} {'Data':<20}\n"
-        header += "-" * 70 + "\n"
-        self.texto_historico.insert("end", header)
-        
-        for doc in documentos:
-            if len(doc) >= 4:
-                line = f"{doc[0]:<5} {doc[1]:<30} {doc[2]:<15} {doc[3]:<20}\n"
-                self.texto_historico.insert("end", line)
+        self.texto_historico.insert("end", self._formatar_linhas_historico(documentos))
     
     def verificar_atualizacoes(self):
         """Verifica se há atualizações disponíveis no GitHub"""

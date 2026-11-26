@@ -74,6 +74,20 @@ class StatsPanel(ctk.CTkFrame):
         )
         btn_relatorio.pack(side="right", padx=4)
 
+        btn_reclass = ctk.CTkButton(
+            header,
+            text="Reclassificar Base",
+            font=("Segoe UI", 10, "bold"),
+            fg_color=PALETA["botao_primario"],
+            hover_color=PALETA["botao_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            command=self._reclassificar_base,
+            width=135,
+            height=28
+        )
+        btn_reclass.pack(side="right", padx=4)
+
         # Frame para estatísticas
         self.frame_stats = ctk.CTkFrame(self, fg_color="transparent")
         self.frame_stats.pack(fill="both", expand=True, padx=12, pady=(0, 12))
@@ -299,3 +313,24 @@ class StatsPanel(ctk.CTkFrame):
     def refresh(self) -> None:
         """Atualiza painel de estatísticas."""
         self.atualizar_stats()
+
+    def _reclassificar_base(self) -> None:
+        """Reclassifica todos os documentos do banco usando a taxonomia multiclasse expandida."""
+        try:
+            import os
+            from tkinter import messagebox
+            from .history import GerenciadorDocumentos
+            db_path = getattr(self.db, "db_path", None)
+            raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            res_dir = os.path.join(raiz, "resultados", "textos_extraidos")
+            gerenciador = GerenciadorDocumentos(resultados_dir=res_dir, db_path=db_path)
+            res = gerenciador.reclassificar_todos(usar_ia_local=False)
+            self.atualizar_stats()
+            messagebox.showinfo(
+                "Reclassificação Concluída",
+                f"Total analisado: {res['total']} documento(s)\n"
+                f"Classes atualizadas: {res['alterados']} documento(s)",
+            )
+        except Exception as e:
+            from tkinter import messagebox
+            messagebox.showerror("Erro", f"Falha ao reclassificar base: {e}")

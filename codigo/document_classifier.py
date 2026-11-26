@@ -1,24 +1,529 @@
 """
-Classificador inteligente de documentos usando Ollama local.
+Classificador inteligente de documentos em múltiplas camadas (Heurística Ponderada + LLM Local).
 
-Análise de conteúdo OCR para detectar tipo de documento automaticamente.
-SEM dependência de APIs externas (Groq, etc).
-
-Tipos detectáveis:
-  - Relatório
-  - Contrato
-  - Fatura/Invoice
-  - Recibo
-  - Currículo
-  - Artigo/Pesquisa
-  - Livro
-  - Formulário
-  - Autorização/Certificado
-  - Outros
+Normaliza acentuação e tolera variações típicas de OCR para distinguir com precisão:
+- Documentos Civis e de Identificação (RG, CNH, CPF, Certidões de Nascimento/Casamento/Óbito, Título Eleitoral)
+- Documentos Acadêmicos e Escolares (Histórico Escolar, Declaração de Matrícula, Boletim, Diploma, Certificado, TCC, Artigo, Livro)
+- Documentos Administrativos e Municipais (Guia/Taxa Municipal, Ofício/Portaria, Procuração/Declaração, Relatório, Formulário)
+- Documentos Financeiros, Jurídicos, Médicos e Trabalhistas (Nota Fiscal, Boleto/PIX, Recibo, Contrato, Atestado Médico, Currículo, Holerite)
 """
+from __future__ import annotations
+
+import json
 import re
-from typing import Tuple, Optional, Dict
-from .ai_deepseek import run_completion_com_historico
+import unicodedata
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def _normalizar(texto: str) -> str:
+    """Remove acentos e converte para minúsculas para casar padrões mesmo com ruído de OCR."""
+    if not texto:
+        return ""
+    nfkd = unicodedata.normalize("NFKD", str(texto))
+    sem_acento = "".join(c for c in nfkd if not unicodedata.combining(c))
+    return sem_acento.lower()
+
+
+# Catálogo estruturado de tipos:
+# - primarios: expressões altamente específicas do documento (peso 2.5 por match)
+# - secundarios: termos de apoio contextual (peso 0.6 por match, só contam se houver pelo menos 1 primário ou >= 3 secundários fortes)
+# - exclusoes: se presentes com força, reduzem falso positivo
+CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
+    # --- IDENTIFICAÇÃO CIVIL / PESSOAL ---
+    "certidão de óbito": {
+        "primarios": [
+            r"certidao\s+de\s+[o0]bito",
+            r"declaracao\s+de\s+[o0]bito",
+            r"declaragao\s+de\s+[o0]bito",
+            r"data\s+do\s+falecimento",
+            r"local\s+de\s+falecimento",
+            r"nome\s+do\s+falecido",
+            r"causa\s+da\s+morte",
+            r"sepultamento\s*:",
+        ],
+        "secundarios": [
+            r"registro\s+civil\s+das\s+pessoas\s+naturais",
+            r"falecido",
+            r"obito",
+            r"cartorio",
+        ],
+        "peso_base": 1.0,
+    },
+    "certidão de nascimento": {
+        "primarios": [
+            r"certidao\s+de\s+nascimento",
+            r"data\s+de\s+nascimento\s+por\s+extenso",
+            r"nascido\(a\)\s+aos",
+            r"declaracao\s+de\s+nascido\s+vivo",
+            r"dnv\b",
+        ],
+        "secundarios": [
+            r"registro\s+civil\s+das\s+pessoas\s+naturais",
+            r"avos\s+paternos",
+            r"avos\s+maternos",
+            r"gemeo",
+        ],
+        "peso_base": 0.98,
+    },
+    "certidão de casamento": {
+        "primarios": [
+            r"certidao\s+de\s+casamento",
+            r"regime\s+de\s+bens",
+            r"comunhao\s+(?:parcial|universal)\s+de\s+bens",
+            r"nome\s+que\s+passou\s+a\s+usar",
+            r"contraentes",
+        ],
+        "secundarios": [
+            r"registro\s+civil\s+das\s+pessoas\s+naturais",
+            r"conjuge",
+            r"celebracao",
+        ],
+        "peso_base": 0.98,
+    },
+    "cnh": {
+        "primarios": [
+            r"carteira\s+nacional\s+de\s+habilitacao",
+            r"permissao\s+para\s+dirigir",
+            r"permiso\s+de\s+conduccion",
+            r"driver\s*license",
+            r"cat\.?\s*hab",
+            r"senatran",
+            r"denatran",
+            r"detran",
+        ],
+        "secundarios": [
+            r"1a\s+habilitacao",
+            r"primeira\s+habilitacao",
+            r"acc\b",
+            r"validade",
+        ],
+        "peso_base": 1.0,
+    },
+    "rg / identidade": {
+        "primarios": [
+            r"carteira\s+de\s+identidade",
+            r"registro\s+geral",
+            r"secretaria\s+de\s+(?:estado\s+de\s+)?seguranca\s+publica",
+            r"instituto\s+de\s+[ik]dentificac[a-z]{1,3}",
+            r"politec",
+            r"ssp[\s/\-][a-z]{2}",
+            r"cardholder.?s\s+signature",
+            r"valida\s+em\s+todo\s+o\s+territorio\s+nacional",
+        ],
+        "secundarios": [
+            r"filiacao",
+            r"naturalidade",
+            r"doc\.?\s*origem",
+            r"orgao\s+expedidor",
+            r"assinatura\s+do\s+titular",
+            r"assinatura\s+do\s+diretor",
+        ],
+        "peso_base": 0.98,
+    },
+    "cpf / comprovante cadastral": {
+        "primarios": [
+            r"comprovante\s+de\s+situacao\s+cadastral\s+no\s+cpf",
+            r"cadastro\s+de\s+pessoas\s+fisicas",
+            r"situacao\s+cadastral\s*:\s*regular",
+        ],
+        "secundarios": [
+            r"receita\s+federal",
+            r"ministerio\s+da\s+fazenda",
+        ],
+        "peso_base": 0.96,
+    },
+    "título de eleitor": {
+        "primarios": [
+            r"titulo\s+eleitoral",
+            r"titulo\s+de\s+eleitor",
+            r"justica\s+eleitoral",
+            r"zona\s+eleitoral",
+        ],
+        "secundarios": [
+            r"secao",
+            r"inscricao",
+            r"tribunal\s+superior\s+eleitoral",
+        ],
+        "peso_base": 0.96,
+    },
+
+    # --- ACADÊMICO / ESCOLAR ---
+    "histórico escolar": {
+        "primarios": [
+            r"historico\s+escolar",
+            r"historico\s+academico",
+            r"grade\s+curricular",
+            r"coeficiente\s+de\s+rendimento",
+            r"componentes?\s+curriculares?",
+            r"unidades?\s+curriculares?",
+            r"disciplinas\s+cursadas",
+        ],
+        "secundarios": [
+            r"carga\s+horaria",
+            r"integralizacao",
+            r"semestre",
+            r"aprovado",
+        ],
+        "peso_base": 0.99,
+    },
+    "declaração de matrícula": {
+        "primarios": [
+            r"declaracao\s+de\s+matricula",
+            r"atestado\s+de\s+matricula",
+            r"comprovante\s+de\s+matricula",
+            r"regularmente\s+matriculado",
+            r"vinculo\s+academico",
+        ],
+        "secundarios": [
+            r"matricula",
+            r"periodo\s+letivo",
+            r"instituicao\s+de\s+ensino",
+        ],
+        "peso_base": 0.98,
+    },
+    "boletim": {
+        "primarios": [
+            r"boletim\s+escolar",
+            r"boletim\s+de\s+notas",
+            r"quadro\s+de\s+notas",
+            r"quadro\s+de\s+rendimento\s+escolar",
+            r"aproveitamento\s+escolar",
+            r"rendimento\s+escolar",
+        ],
+        "secundarios": [
+            r"media\s+final",
+            r"media\s+global",
+            r"bimestre",
+            r"trimestre",
+            r"frequencia",
+        ],
+        "peso_base": 0.97,
+    },
+    "certificado de conclusão": {
+        "primarios": [
+            r"certificado\s+de\s+conclusao",
+            r"certificamos\s+que.*concluiu",
+            r"concluiu\s+o\s+curso",
+            r"certificado\s+de\s+participacao",
+        ],
+        "secundarios": [
+            r"carga\s+horaria",
+            r"certificado",
+            r"conclusao\s+de\s+curso",
+        ],
+        "peso_base": 0.96,
+    },
+    "diploma": {
+        "primarios": [
+            r"\bdiploma\b",
+            r"conferir\s+o\s+grau",
+            r"confere\s+o\s+titulo\s+de",
+            r"outorga\s+de\s+grau",
+            r"titulo\s+de\s+(?:bacharel|licenciado|tecnologo|mestre|doutor)",
+        ],
+        "secundarios": [
+            r"reitor",
+            r"ministerio\s+da\s+educacao",
+            r"universidade",
+        ],
+        "peso_base": 0.96,
+    },
+    "declaração de frequência": {
+        "primarios": [
+            r"declaracao\s+de\s+frequencia",
+            r"atestado\s+de\s+frequencia",
+            r"frequencia\s+escolar",
+        ],
+        "secundarios": [
+            r"assiduidade",
+            r"presenca",
+        ],
+        "peso_base": 0.95,
+    },
+    "ata de resultados": {
+        "primarios": [
+            r"ata\s+de\s+resultados",
+            r"ata\s+final",
+            r"conselho\s+de\s+classe",
+        ],
+        "secundarios": [
+            r"reuniao\s+de\s+avaliacao",
+            r"aprovados",
+        ],
+        "peso_base": 0.95,
+    },
+    "requerimento acadêmico": {
+        "primarios": [
+            r"requerimento\s+academico",
+            r"solicitacao\s+de\s+matricula",
+            r"aproveitamento\s+de\s+estudos",
+            r"trancamento\s+de\s+matricula",
+        ],
+        "secundarios": [
+            r"coordenacao\s+de\s+curso",
+            r"secretaria\s+academica",
+        ],
+        "peso_base": 0.94,
+    },
+    "trabalho acadêmico / tcc": {
+        "primarios": [
+            r"trabalho\s+de\s+conclusao\s+de\s+curso",
+            r"monografia\s+apresentada",
+            r"dissertacao\s+apresentada",
+            r"tese\s+apresentada",
+            r"pre[\-\s]?projeto\s+de\s+pesquisa",
+            r"projeto\s+de\s+pesquisa",
+            r"relatorio\s+final\s+de\s+estagio",
+        ],
+        "secundarios": [
+            r"orientador\s*:",
+            r"banca\s+examinadora",
+            r"bacharelado\s+em",
+            r"fundamentacao\s+teorica",
+        ],
+        "peso_base": 0.95,
+    },
+    "artigo": {
+        "primarios": [
+            r"\babstract\b",
+            r"palavras[\-\s]chave\s*:",
+            r"\bkeywords\s*:",
+            r"\bdoi\s*:",
+            r"\bissn\b",
+        ],
+        "secundarios": [
+            r"introducao",
+            r"metodologia",
+            r"resultados\s+e\s+discussao",
+            r"referencias",
+        ],
+        "peso_base": 0.90,
+    },
+    "livro": {
+        "primarios": [
+            r"\bisbn\b",
+            r"ficha\s+catalografica",
+            r"todos\s+os\s+direitos\s+reservados",
+            r"apostila\s+d[eo]",
+            r"sumario\b.*capitulo\s+1",
+        ],
+        "secundarios": [
+            r"capitulo",
+            r"prefacio",
+            r"editora",
+            r"edicao",
+        ],
+        "peso_base": 0.88,
+    },
+
+    # --- ADMINISTRATIVO / PÚBLICO / MUNICIPAL ---
+    "guia / taxa municipal": {
+        "primarios": [
+            r"prefeitura\s+municipal",
+            r"secretaria\s+municipal",
+            r"taxa\s+de\s+sepultamento",
+            r"documento\s+de\s+arrecadacao\s+municipal",
+            r"departamento\s+de\s+cadastro.*tributacao",
+            r"alvara\s+de",
+            r"\biptu\b",
+            r"\bissqn\b",
+        ],
+        "secundarios": [
+            r"fiscalizacao",
+            r"contribuinte",
+            r"municipio\s+de",
+        ],
+        "peso_base": 0.95,
+    },
+    "ofício / portaria": {
+        "primarios": [
+            r"oficio\s+n[ºo°\.]",
+            r"memorando\s+n[ºo°\.]",
+            r"portaria\s+n[ºo°\.]",
+            r"decreto\s+n[ºo°\.]",
+            r"edital\s+n[ºo°\.]",
+        ],
+        "secundarios": [
+            r"atenciosamente",
+            r"vossa\s+senhoria",
+            r"resolve\s*:",
+        ],
+        "peso_base": 0.94,
+    },
+    "declaração / procuração": {
+        "primarios": [
+            r"\bprocuracao\b",
+            r"outorgante",
+            r"outorgado",
+            r"declaro\s+para\s+os\s+devidos\s+fins",
+            r"declaramos\s+para\s+os\s+devidos\s+fins",
+            r"termo\s+de\s+responsabilidade",
+            r"termo\s+de\s+compromisso",
+        ],
+        "secundarios": [
+            r"por\s+ser\s+verdade",
+            r"firmo\s+o\s+presente",
+        ],
+        "peso_base": 0.91,
+    },
+
+    # --- SAÚDE ---
+    "atestado / laudo médico": {
+        "primarios": [
+            r"atestado\s+medico",
+            r"laudo\s+medico",
+            r"receituario",
+            r"prontuario\s+medico",
+            r"\bcid[\-\s]?1?0?\s*:",
+            r"\bcrm[\s/\-][a-z]{2}",
+        ],
+        "secundarios": [
+            r"paciente",
+            r"afastamento",
+            r"unidade\s+de\s+pronto\s+atendimento",
+            r"\bsus\b",
+        ],
+        "peso_base": 0.96,
+    },
+
+    # --- FINANCEIRO / FISCAL / COMERCIAL ---
+    "fatura": {
+        "primarios": [
+            r"nota\s+fiscal",
+            r"\bnf[\-\s]?e\b",
+            r"\bdanfe\b",
+            r"\bfatura\b",
+            r"\binvoice\b",
+        ],
+        "secundarios": [
+            r"valor\s+total",
+            r"chave\s+de\s+acesso",
+            r"cnpj",
+            r"descricao\s+do\s+produto",
+        ],
+        "peso_base": 0.93,
+    },
+    "boleto / comprovante": {
+        "primarios": [
+            r"comprovante\s+de\s+(?:pagamento|transferencia|transacao|pix)",
+            r"chave\s+pix",
+            r"linha\s+digitavel",
+            r"nosso\s+numero",
+            r"beneficiario\s*/\s*cedente",
+        ],
+        "secundarios": [
+            r"vencimento",
+            r"agencia",
+            r"instituicao\s+destinataria",
+        ],
+        "peso_base": 0.94,
+    },
+    "recibo": {
+        "primarios": [
+            r"\brecibo\b",
+            r"recebi\s+de\b",
+            r"recebemos\s+de\b",
+            r"importancia\s+de\s+r\$",
+        ],
+        "secundarios": [
+            r"referente\s+a",
+            r"servico\s+prestado",
+            r"quitacao",
+        ],
+        "peso_base": 0.90,
+    },
+
+    # --- JURÍDICO / CONTRATUAL ---
+    "contrato": {
+        "primarios": [
+            r"contrato\s+de\b",
+            r"clausula\s+primeira",
+            r"partes\s+contratantes",
+            r"contratante\s*:",
+            r"contratad[oa]\s*:",
+        ],
+        "secundarios": [
+            r"clausula",
+            r"foro\s+da\s+comarca",
+            r"testemunhas",
+        ],
+        "peso_base": 0.95,
+    },
+    "autorização": {
+        "primarios": [
+            r"termo\s+de\s+autorizacao",
+            r"autorizacao\s+para",
+            r"autorizo\s+expressamente",
+            r"alvara\s+judicial",
+        ],
+        "secundarios": [
+            r"permissao",
+            r"validade",
+        ],
+        "peso_base": 0.88,
+    },
+
+    # --- RECURSOS HUMANOS ---
+    "currículo": {
+        "primarios": [
+            r"curriculum\s+vitae",
+            r"\bcurriculo\b",
+            r"experiencia\s+profissional",
+            r"objetivo\s+profissional",
+            r"historico\s+profissional",
+        ],
+        "secundarios": [
+            r"formacao\s+academica",
+            r"idiomas",
+            r"habilidades",
+            r"cursos\s+complementares",
+        ],
+        "peso_base": 0.92,
+    },
+    "holerite / trabalhista": {
+        "primarios": [
+            r"demonstrativo\s+de\s+pagamento",
+            r"recibo\s+de\s+pagamento\s+de\s+salario",
+            r"contracheque",
+            r"carteira\s+de\s+trabalho",
+            r"\bctps\b",
+        ],
+        "secundarios": [
+            r"\bfgts\b",
+            r"\binss\b",
+            r"proventos",
+            r"descontos",
+        ],
+        "peso_base": 0.94,
+    },
+
+    # --- GENÉRICOS ESTRUTURAIS ---
+    "relatório": {
+        "primarios": [
+            r"relatorio\s+(?:tecnico|mensal|anual|gerencial|de\s+atividades)",
+            r"resumo\s+executivo",
+            r"executive\s+summary",
+        ],
+        "secundarios": [
+            r"conclusoes",
+            r"analise\s+de\s+resultados",
+        ],
+        "peso_base": 0.86,
+    },
+    "formulário": {
+        "primarios": [
+            r"ficha\s+cadastral",
+            r"ficha\s+de\s+inscricao",
+            r"formulario\s+de",
+            r"sim\s*\(\s*\)\s*nao",
+        ],
+        "secundarios": [
+            r"preencha\s+os\s+campos",
+            r"assinatura\s+do\s+solicitante",
+        ],
+        "peso_base": 0.84,
+    },
+}
 
 
 def classificar_documento(
@@ -27,280 +532,125 @@ def classificar_documento(
     usar_ia_local: bool = True
 ) -> Tuple[str, float]:
     """
-    Classifica um documento baseado em conteúdo e análise de padrões.
-    
-    Args:
-        texto: Texto extraído via OCR
-        nome_arquivo: Nome do arquivo original (para referência)
-        usar_ia_local: Se True, usa Ollama; se False, análise por padrões
-        
-    Returns:
-        (tipo_documento: str, confiança: float 0.0-1.0)
+    Classifica um documento combinando padrões normalizados de alta precisão
+    e fallback opcional por IA local quando a confiança heurística é baixa.
     """
-    if not texto or not texto.strip():
+    if not texto or not str(texto).strip():
         return ("desconhecido", 0.0)
-    
-    # Primeiramente: análise por padrões (fast, sem IA)
-    tipo_padrao, confianca_padrao = _classificar_por_padrao(texto, nome_arquivo)
-    
-    # Se padrao é muito claro (confiança > 0.8), usar direto
-    if confianca_padrao > 0.8 and not usar_ia_local:
+
+    texto_str = str(texto)
+    tipo_padrao, confianca_padrao = _classificar_por_padrao(texto_str, nome_arquivo)
+
+    if confianca_padrao >= 0.65 or not usar_ia_local:
         return (tipo_padrao, confianca_padrao)
-    
-    # Senão: usar Ollama para análise mais profunda
-    if usar_ia_local:
-        tipo_ia, confianca_ia = _classificar_por_ia(texto)
-        
-        # Combinar resultados: preferir confiança mais alta
-        if confianca_ia > confianca_padrao:
-            return (tipo_ia, confianca_ia)
-    
+
+    tipo_ia, confianca_ia = _classificar_por_ia(texto_str)
+    if tipo_ia not in ("desconhecido", "outros") and confianca_ia > confianca_padrao:
+        return (tipo_ia, confianca_ia)
+
     return (tipo_padrao, confianca_padrao)
 
 
 def _classificar_por_padrao(texto: str, nome_arquivo: str = "") -> Tuple[str, float]:
-    """
-    Classificação rápida por padrões de palavras-chave e referências.
-    
-    Returns:
-        (tipo: str, confiança: float)
-    """
-    texto_lower = texto.lower()
-    
-    # Padrões para cada tipo de documento
-    padroes = {
-        "relatório": {
-            "keywords": [
-                r"relatório", r"report", r"análise", r"analysis",
-                r"conclusões", r"conclusions", r"metodologia", r"methodology",
-                r"resumo executivo", r"executive summary"
-            ],
-            "peso": 1.0
-        },
-        "contrato": {
-            "keywords": [
-                r"contrato", r"agreement", r"cláusula", r"clause",
-                r"partes contratantes", r"hereby agree", r"termo de",
-                r"condições", r"conditions", r"responsabilidades", r"obligations"
-            ],
-            "peso": 0.95
-        },
-        "fatura": {
-            "keywords": [
-                r"fatura", r"invoice", r"nota fiscal", r"nf-e",
-                r"valor total", r"total amount", r"cnpj", r"cpf",
-                r"descrição produto", r"quantidade", r"unitário",
-                r"data de emissão", r"data da emissão"
-            ],
-            "peso": 0.9
-        },
-        "recibo": {
-            "keywords": [
-                r"recibo", r"receipt", r"comprovante", r"proof",
-                r"recebi", r"received", r"data", r"assinado",
-                r"referente a", r"serviço prestado", r"pagamento",
-                r"recebemos"
-            ],
-            "peso": 0.85
-        },
-        "currículo": {
-            "keywords": [
-                r"curriculum", r"currículo", r"cv", r"experiência profissional",
-                r"formação acadêmica", r"academic background", r"education",
-                r"habilidades", r"skills", r"objetivo profissional",
-                r"dados pessoais", r"personal data", r"telefone", r"email"
-            ],
-            "peso": 0.88
-        },
-        "artigo": {
-            "keywords": [
-                r"abstract", r"resumo", r"introdução", r"introduction",
-                r"metodologia", r"método", r"resultados", r"results",
-                r"discussão", r"discussion", r"referências", r"references",
-                r"palavras-chave", r"keywords", r"doi", r"issn"
-            ],
-            "peso": 0.9
-        },
-        "livro": {
-            "keywords": [
-                r"capítulo", r"chapter", r"prólogo", r"epilogue",
-                r"índice", r"table of contents", r"prefácio", r"preface",
-                r"edição", r"edition", r"editora", r"publisher",
-                r"isbn", r"páginas", r"pages", r"título"
-            ],
-            "peso": 0.87
-        },
-        "formulário": {
-            "keywords": [
-                r"formulário", r"form", r"preenchimento", r"preencha",
-                r"campo", r"signature", r"assinatura", r"data",
-                r"sim\s*\(\s*\)\s*não", r"yes\s*\(\s*\)\s*no",
-                r"caixa de seleção", r"checkbox", r"___+",  # linhas para preenchimento
-                r"solicitante", r"requerente", r"requester"
-            ],
-            "peso": 0.86
-        },
-        "autorização": {
-            "keywords": [
-                r"autorização", r"authorization", r"certificado", r"certificate",
-                r"licença", r"license", r"permissão", r"permission",
-                r"aprovado", r"approved", r"validade", r"validity",
-                r"válido até", r"valid until", r"emissor", r"issuer"
-            ],
-            "peso": 0.84
-        },
-        "histórico escolar": {
-            "keywords": [
-                r"hist[óo]rico\s+escolar", r"hist[óo]rico\s+acad[êe]mico",
-                r"grade\s+curricular", r"coeficiente\s+de\s+rendimento",
-                r"unidades?\s+curriculares?", r"componentes?\s+curriculares?",
-                r"integraliza[çc][ãa]o"
-            ],
-            "peso": 0.98
-        },
-        "declaração de matrícula": {
-            "keywords": [
-                r"declara[çc][ãa]o\s+de\s+matr[íi]cula", r"atestado\s+de\s+matr[íi]cula",
-                r"comprovante\s+de\s+matr[íi]cula", r"regularmente\s+matriculado",
-                r"v[íi]nculo\s+acad[êe]mico"
-            ],
-            "peso": 0.96
-        },
-        "boletim": {
-            "keywords": [
-                r"boletim\s+escolar", r"boletim\s+de\s+notas",
-                r"quadro\s+de\s+notas", r"m[ée]dia\s+final",
-                r"aproveitamento\s+escolar", r"rendimento\s+escolar"
-            ],
-            "peso": 0.95
-        },
-        "certificado de conclusão": {
-            "keywords": [
-                r"certificado\s+de\s+conclus[ãa]o", r"certificamos\s+que",
-                r"concluiu\s+o\s+curso", r"conclus[ãa]o\s+de\s+curso",
-                r"outorga\s+de\s+grau"
-            ],
-            "peso": 0.95
-        },
-        "diploma": {
-            "keywords": [
-                r"diploma", r"rep[úu]blica\s+federativa\s+do\s+brasil",
-                r"minist[ée]rio\s+da\s+educa[çc][ãa]o", r"conferir\s+o\s+grau"
-            ],
-            "peso": 0.95
-        },
-        "declaração de frequência": {
-            "keywords": [
-                r"declara[çc][ãa]o\s+de\s+frequ[êe]ncia", r"atestado\s+de\s+frequ[êe]ncia",
-                r"frequ[êe]ncia\s+escolar", r"assiduidade"
-            ],
-            "peso": 0.94
-        },
-        "ata de resultados": {
-            "keywords": [
-                r"ata\s+de\s+resultados", r"ata\s+final",
-                r"conselho\s+de\s+classe", r"reuni[ãa]o\s+de\s+avalia[çc][ãa]o"
-            ],
-            "peso": 0.94
-        },
-        "requerimento acadêmico": {
-            "keywords": [
-                r"requerimento\s+acad[êe]mico", r"solicita[çc][ãa]o\s+de\s+matr[íi]cula",
-                r"aproveitamento\s+de\s+estudos", r"trancamento\s+de\s+matr[íi]cula"
-            ],
-            "peso": 0.93
-        }
-    }
-    
-    # Contar matches por tipo
-    scores = {}
-    for tipo, config in padroes.items():
-        matches = 0
-        for keyword in config["keywords"]:
-            if re.search(keyword, texto_lower):
-                matches += 1
-        
-        if matches > 0:
-            # Score = (matches encontrados) * peso
-            scores[tipo] = (matches / len(config["keywords"])) * config["peso"]
-    
-    # Se nenhum padrão encontrado
+    """Classificação rápida determinística tolerante a falta de acentos e ruído leve."""
+    texto_norm = _normalizar(texto)
+    nome_norm = _normalizar(nome_arquivo)
+
+    scores: Dict[str, float] = {}
+
+    for tipo, cfg in CATALOGO_TIPOS.items():
+        primarios = cfg["primarios"]
+        secundarios = cfg["secundarios"]
+        peso_base = cfg["peso_base"]
+
+        hits_prim = sum(1 for p in primarios if re.search(p, texto_norm))
+        hits_sec = sum(1 for s in secundarios if re.search(s, texto_norm))
+
+        # Só aceita apenas secundários se houver pelo menos 3 evidências secundárias claras
+        if hits_prim == 0 and hits_sec < 3:
+            continue
+
+        bruto = (hits_prim * 0.45) + (hits_sec * 0.12)
+        if hits_prim >= 2:
+            bruto += 0.18
+        scores[tipo] = min(0.97, bruto * peso_base)
+
+    # Pistas auxiliares pelo nome do arquivo quando o texto é muito curto/ruidoso
+    if not scores and nome_norm:
+        pistas_nome = [
+            ("historico", "histórico escolar"),
+            ("boletim", "boletim"),
+            ("matricula", "declaração de matrícula"),
+            ("diploma", "diploma"),
+            ("certidao", "declaração / procuração"),
+            ("recibo", "recibo"),
+            ("contrato", "contrato"),
+            ("relatorio", "relatório"),
+            ("tcc", "trabalho acadêmico / tcc"),
+        ]
+        for chave, tipo_alvo in pistas_nome:
+            if chave in nome_norm:
+                return (tipo_alvo, 0.55)
+
     if not scores:
-        # Heurística final: procurar extensão do arquivo
-        if nome_arquivo:
-            ext = nome_arquivo.split('.')[-1].lower()
-            if ext in ['pdf', 'docx', 'doc']:
-                return ("documento", 0.5)
-        return ("outros", 0.3)
-    
-    # Retornar tipo com maior score
+        return ("outros", 0.30)
+
     tipo_melhor = max(scores, key=scores.get)
-    confianca = min(scores[tipo_melhor], 0.95)  # Cap em 0.95 para deixar room for IA
-    
+    confianca = round(min(scores[tipo_melhor], 0.96), 3)
     return (tipo_melhor, confianca)
 
 
 def _classificar_por_ia(texto: str) -> Tuple[str, float]:
-    """
-    Classificação usando Ollama local (LLM).
-    
-    Envia análise profunda ao modelo local.
-    Retorna categorização mais precisa e confiança.
-    """
-    # Limitar tamanho do texto enviado (economizar tokens)
-    texto_resumido = texto[:1000] if len(texto) > 1000 else texto
-    
-    prompt = f"""Você é um classificador de documentos. Analise o texto abaixo e determine o tipo de documento.
+    """Classificação complementar via roteador local-first quando o padrão é ambíguo."""
+    texto_resumido = texto[:1400] if len(texto) > 1400 else texto
+    tipos_validos = list(CATALOGO_TIPOS.keys()) + ["outros"]
+    lista_str = ", ".join(tipos_validos)
 
-TEXTO:
-{texto_resumido}
-
-TIPOS POSSÍVEIS:
-1. Relatório (análises, estudos, conclusions)
-2. Contrato (agreements, legal terms)
-3. Fatura (invoices, nota fiscal)
-4. Recibo (receipts, comprovantes)
-5. Currículo (resume, cv)
-6. Artigo (research papers, academic)
-7. Livro (chapters, books)
-8. Formulário (forms, surveys)
-9. Autorização (certificates, licenses)
-10. Outros
-
-RESPONDA EXATAMENTE neste formato JSON (sem markdown):
-{{"tipo": "nome_tipo", "confianca": 0.75, "motivo": "breve razão"}}
-
-Confiança: 0.0-1.0 (1.0 = 100% seguro)"""
+    prompt = (
+        "Classifique o texto OCR abaixo em EXATAMENTE UM dos tipos da lista.\n"
+        "Atenção: cabeçalhos como 'República Federativa do Brasil' aparecem em RG, CNH e Certidões — "
+        "NÃO classifique como diploma a menos que seja realmente um diploma universitário.\n\n"
+        f"TIPOS VÁLIDOS: {lista_str}\n\n"
+        f"TEXTO OCR:\n{texto_resumido}\n\n"
+        'Responda APENAS JSON válido no formato: {"tipo": "nome_exato_da_lista", "confianca": 0.85}'
+    )
 
     try:
-        # Usar IA local (DeepSeek ou Ollama)
-        resposta = run_completion_com_historico(
+        from .llm_router import completar
+        resp = completar(
             prompt=prompt,
-            sessao_id="doc_classifier",
-            max_tokens_resposta=200
+            sensivel=True,
+            etapa="classificacao_ia",
+            max_tokens=120,
+            temperatura=0.0,
         )
-        
-        if not resposta:
-            return ("desconhecido", 0.3)
-        
-        # Parse JSON response
-        import json
-        try:
-            resultado = json.loads(resposta)
-            tipo = resultado.get("tipo", "outros").lower()
-            confianca = float(resultado.get("confianca", 0.5))
-            
-            return (tipo, min(confianca, 1.0))
-        except json.JSONDecodeError:
-            # Fallback se JSON malformado
+        if not resp or resp.status != "ok" or not resp.texto:
             return ("desconhecido", 0.2)
-    
-    except Exception as e:
-        print(f"Erro na classificação por IA: {e}")
-        return ("desconhecido", 0.2)
+
+        inicio = resp.texto.find("{")
+        fim = resp.texto.rfind("}")
+        if inicio != -1 and fim > inicio:
+            resultado = json.loads(resp.texto[inicio: fim + 1])
+            tipo = str(resultado.get("tipo", "outros")).strip().lower()
+            confianca = float(resultado.get("confianca", 0.5))
+            if tipo in MAPA_MACRO_CATEGORIAS:
+                return (tipo, min(max(confianca, 0.0), 0.95))
+    except Exception:
+        pass
+
+    return ("desconhecido", 0.2)
 
 
 MAPA_MACRO_CATEGORIAS: Dict[str, str] = {
+    # Identificação Civil / Pessoal
+    "rg / identidade": "Identificação / Civil",
+    "cnh": "Identificação / Civil",
+    "cpf / comprovante cadastral": "Identificação / Civil",
+    "certidão de nascimento": "Identificação / Civil",
+    "certidão de casamento": "Identificação / Civil",
+    "certidão de óbito": "Identificação / Civil",
+    "título de eleitor": "Identificação / Civil",
+
     # Acadêmico / Escolar
     "histórico escolar": "Acadêmico / Escolar",
     "declaração de matrícula": "Acadêmico / Escolar",
@@ -311,13 +661,25 @@ MAPA_MACRO_CATEGORIAS: Dict[str, str] = {
     "declaração de frequência": "Acadêmico / Escolar",
     "ata de resultados": "Acadêmico / Escolar",
     "requerimento acadêmico": "Acadêmico / Escolar",
+    "trabalho acadêmico / tcc": "Acadêmico / Escolar",
     "artigo": "Acadêmico / Escolar",
     "livro": "Acadêmico / Escolar",
 
+    # Administrativo / Público
+    "guia / taxa municipal": "Administrativo / Público",
+    "ofício / portaria": "Administrativo / Público",
+    "declaração / procuração": "Administrativo / Público",
+    "relatório": "Administrativo / Geral",
+    "formulário": "Administrativo / Geral",
+
+    # Saúde
+    "atestado / laudo médico": "Saúde / Médico",
+
     # Financeiro / Fiscal
     "fatura": "Financeiro / Fiscal",
-    "recibo": "Financeiro / Fiscal",
     "nota fiscal": "Financeiro / Fiscal",
+    "boleto / comprovante": "Financeiro / Fiscal",
+    "recibo": "Financeiro / Fiscal",
 
     # Jurídico / Legal
     "contrato": "Jurídico / Legal",
@@ -325,10 +687,9 @@ MAPA_MACRO_CATEGORIAS: Dict[str, str] = {
 
     # Recursos Humanos
     "currículo": "Recursos Humanos",
+    "holerite / trabalhista": "Recursos Humanos",
 
-    # Administrativo / Geral
-    "relatório": "Administrativo / Geral",
-    "formulário": "Administrativo / Geral",
+    # Outros
     "outros": "Administrativo / Geral",
     "desconhecido": "Administrativo / Geral",
 }
@@ -343,29 +704,43 @@ def obter_macro_categoria(tipo: str) -> str:
 
 
 def obter_icone_tipo(tipo_documento: str) -> str:
-    """Retorna emoji apropriado para cada tipo."""
-    iconos = {
-        "relatório": "",
-        "contrato": "",
-        "fatura": "",
-        "recibo": "",
-        "currículo": "",
-        "artigo": "",
-        "livro": "",
-        "formulário": "",
-        "autorização": "",
-        "histórico escolar": "",
-        "declaração de matrícula": "",
-        "boletim": "",
-        "certificado de conclusão": "",
-        "diploma": "",
-        "declaração de frequência": "",
-        "ata de resultados": "",
-        "requerimento acadêmico": "",
-        "outros": "",
-        "desconhecido": ""
+    """Retorna sigla textual limpa sem emojis para cada tipo."""
+    siglas = {
+        "rg / identidade": "[RG]",
+        "cnh": "[CNH]",
+        "cpf / comprovante cadastral": "[CPF]",
+        "certidão de nascimento": "[NASC]",
+        "certidão de casamento": "[CASAM]",
+        "certidão de óbito": "[OBITO]",
+        "título de eleitor": "[ELEIT]",
+        "histórico escolar": "[HIST]",
+        "declaração de matrícula": "[MATR]",
+        "boletim": "[BOLETIM]",
+        "certificado de conclusão": "[CERT]",
+        "diploma": "[DIPLOMA]",
+        "declaração de frequência": "[FREQ]",
+        "ata de resultados": "[ATA]",
+        "requerimento acadêmico": "[REQ]",
+        "trabalho acadêmico / tcc": "[TCC]",
+        "artigo": "[ARTIGO]",
+        "livro": "[LIVRO]",
+        "guia / taxa municipal": "[GUIA]",
+        "ofício / portaria": "[OFICIO]",
+        "declaração / procuração": "[DECL]",
+        "atestado / laudo médico": "[MED]",
+        "fatura": "[NF]",
+        "boleto / comprovante": "[COMP]",
+        "recibo": "[RECIBO]",
+        "contrato": "[CONTR]",
+        "autorização": "[AUT]",
+        "currículo": "[CV]",
+        "holerite / trabalhista": "[RH]",
+        "relatório": "[REL]",
+        "formulário": "[FORM]",
+        "outros": "[DOC]",
+        "desconhecido": "[?]",
     }
-    return iconos.get(tipo_documento.lower(), "")
+    return siglas.get((tipo_documento or "").lower(), "[DOC]")
 
 
 def formatar_resultado_classificacao(
@@ -376,16 +751,12 @@ def formatar_resultado_classificacao(
     """Formata resultado legível para exibição."""
     icone = obter_icone_tipo(tipo)
     confianca_pct = int(confianca * 100)
-    
-    # Barra visual de confiança
     barra_tamanho = 10
     barra_preenchida = int(confianca * barra_tamanho)
     barra = "█" * barra_preenchida + "░" * (barra_tamanho - barra_preenchida)
-    
+
     resultado = f"{icone} Tipo: {tipo.title()}\n"
     resultado += f"Confiança: [{barra}] {confianca_pct}%"
-    
     if nome_arquivo:
         resultado = f"{nome_arquivo}\n" + resultado
-    
     return resultado

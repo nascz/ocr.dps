@@ -228,3 +228,135 @@ def avaliar(
         pass
 
     return resultado
+
+
+def _linha_fiel_ao_original(original: str, corrigida: str) -> bool:
+    """Guardião determinístico anti-alucinação: garante fidelidade estrita ao documento."""
+    orig = original.strip()
+    corr = corrigida.strip()
+    if not orig or not corr:
+        return False
+
+    # 1. Qualquer sequência numérica (CPF, RG, dígitos verificadores, datas, notas) deve permanecer idêntica
+    nums_orig = re.findall(r"\d+", orig)
+    nums_corr = re.findall(r"\d+", corr)
+    if nums_orig != nums_corr:
+        return False
+
+    # 2. Variação de comprimento máxima de 22%
+    diff_tam = abs(len(corr) - len(orig)) / float(max(len(orig), 1))
+    if diff_tam > 0.22:
+        return False
+
+    # 3. Similaridade de caracteres mínima de 78%
+    try:
+        from rapidfuzz import fuzz
+        if fuzz.ratio(orig.lower(), corr.lower()) < 78.0:
+            return False
+    except ImportError:
+        import difflib
+        if difflib.SequenceMatcher(None, orig.lower(), corr.lower()).ratio() < 0.78:
+            return False
+
+    return True
+
+
+def revisar_linhas_com_ia(
+    texto: str,
+    linhas_suspeitas: Optional[List[Dict[str, Any]]] = None,
+    *,
+    doc_id: Optional[int] = None,
+) -> tuple[str, Dict[str, Any]]:
+    """Revisa apenas linhas com falha óptica usando IA local com guardião de fidelidade.
+
+    Se a IA tentar inventar palavras, resumir ou alterar qualquer sequência numérica,
+    a linha sugerida é descartada e o texto original do OCR é mantido intacto.
+    """
+    import json
+
+    if not texto or not texto.strip():
+        return texto, {"linhas_corrigidas": 0, "rejeitadas_guardiao": 0, "provedor": "nenhum"}
+
+    if linhas_suspeitas is None:
+        av = avaliar(texto, doc_id=doc_id)
+        linhas_suspeitas = av.get("linhas_suspeitas", [])
+
+    # Filtrar apenas linhas suspeitas que realmente contenham letras (ignorar lixo puro de borda)
+    linhas_nao_vazias = [ln for ln in texto.splitlines() if ln.strip()]
+    alvos: Dict[str, str] = {}
+    for item in (linhas_suspeitas or []):
+        idx = int(item.get("numero", 0))
+        conteudo_ln = str(item.get("texto", "")).strip()
+        letras = re.findall(r"[a-zA-ZáéíóúâêîôûãõçÁÉÍÓÚÂÊÎÔÛÃÕÇ]", conteudo_ln)
+        if 1 <= idx <= len(linhas_nao_vazias) and len(letras) >= 4 and len(alvos) < 10:
+            alvos[str(idx)] = conteudo_ln
+
+    if not alvos:
+        return texto, {"linhas_corrigidas": 0, "rejeitadas_guardiao": 0, "provedor": "nenhum"}
+
+    prompt = (
+        "Você é um revisor estrito de falhas ópticas de OCR em português.\n"
+        "Corrija APENAS erros óbvios de caracteres trocados pelo scanner nas linhas abaixo "
+        "(ex.: 'kdentificacho' -> 'Identificação', 'Declaragao' -> 'Declaração').\n"
+        "REGRAS RÍGIDAS DE FIDELIDADE:\n"
+        "1. NUNCA altere números, datas, CPFs, RGs ou nomes próprios desconhecidos.\n"
+        "2. NUNCA reescreva, resuma ou adicione palavras novas.\n"
+        "3. Se não tiver certeza absoluta, devolva a linha idêntica.\n"
+        "4. Responda APENAS um JSON mapeando a mesma chave numérica para a linha corrigida.\n\n"
+        f"LINHAS COM RUÍDO:\n{json.dumps(alvos, ensure_ascii=False, indent=2)}"
+    )
+
+    try:
+        from .llm_router import completar
+        resp = completar(
+            prompt=prompt,
+            sensivel=True,
+            etapa="ocr_revisao_fiel",
+            doc_id=doc_id,
+            max_tokens=450,
+            temperatura=0.0,
+        )
+        if not resp or resp.status != "ok" or not resp.texto:
+            return texto, {"linhas_corrigidas": 0, "rejeitadas_guardiao": 0, "provedor": "nenhum"}
+
+        ini = resp.texto.find("{")
+        fim = resp.texto.rfind("}")
+        if ini == -1 or fim <= ini:
+            return texto, {"linhas_corrigidas": 0, "rejeitadas_guardiao": 0, "provedor": resp.provedor}
+
+        sugestoes = json.loads(resp.texto[ini: fim + 1])
+        if not isinstance(sugestoes, dict):
+            return texto, {"linhas_corrigidas": 0, "rejeitadas_guardiao": 0, "provedor": resp.provedor}
+    except Exception:
+        return texto, {"linhas_corrigidas": 0, "rejeitadas_guardiao": 0, "provedor": "erro"}
+
+    # Mapear índices das linhas não-vazias de volta para todas as linhas do texto
+    todas_linhas = texto.splitlines()
+    mapa_idx_real: Dict[int, int] = {}
+    contador_nv = 0
+    for pos_real, ln in enumerate(todas_linhas):
+        if ln.strip():
+            contador_nv += 1
+            mapa_idx_real[contador_nv] = pos_real
+
+    corrigidas = 0
+    rejeitadas = 0
+    for k_str, nova_ln in sugestoes.items():
+        if k_str not in alvos or not isinstance(nova_ln, str):
+            continue
+        orig_ln = alvos[k_str]
+        if nova_ln.strip() == orig_ln.strip():
+            continue
+        if _linha_fiel_ao_original(orig_ln, nova_ln):
+            pos_real = mapa_idx_real.get(int(k_str))
+            if pos_real is not None:
+                todas_linhas[pos_real] = nova_ln.strip()
+                corrigidas += 1
+        else:
+            rejeitadas += 1
+
+    return "\n".join(todas_linhas), {
+        "linhas_corrigidas": corrigidas,
+        "rejeitadas_guardiao": rejeitadas,
+        "provedor": resp.provedor,
+    }

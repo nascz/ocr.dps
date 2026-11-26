@@ -21,10 +21,11 @@ logger = logging.getLogger(__name__)
 
 
 class ResultadoOCR(NamedTuple):
-    """Resultado do processamento OCR com confiança."""
+    """Resultado do processamento OCR com confiança, tempos e diagnóstico."""
     texto: str
     confianca_ocr: float = 0.0
     tempos_ms: Dict[str, float] = {}
+    diagnostico: Dict[str, object] = {}
 
 
 from .tesseract_config import apply_to_environment
@@ -239,13 +240,12 @@ def processar_imagem(
 
 
 def processar_imagem_completo(
-    caminho_ou_nome: str, imagens_dir: Optional[str] = None, motor: Optional[str] = None
+    caminho_ou_nome: str,
+    imagens_dir: Optional[str] = None,
+    motor: Optional[str] = None,
+    colaborar_ia: bool = False,
 ) -> Optional[ResultadoOCR]:
-    """Processa uma imagem e retorna texto + confiança do OCR + tempos_ms.
-
-    Aplica lazy evaluation: roda a versão binária primeiro e apenas roda
-    a versão cinza normalizada se a confiança for inferior a conf_limiar_segunda_tentativa.
-    """
+    """Processa uma imagem com pré-análise óptica, seleção inteligente de candidatos e revisão fiel opcional."""
     try:
         if imagens_dir and not os.path.isabs(caminho_ou_nome):
             caminho_completo = os.path.join(imagens_dir, caminho_ou_nome)
@@ -269,10 +269,22 @@ def processar_imagem_completo(
                     tempos = dict(res_prep.get("info", {}).get("tempos_ms", {}))
                     tempos["ocr"] = res_m.tempo_ms
                     tempos["total"] = round(tempos.get("total_preprocessamento", 0.0) + res_m.tempo_ms, 1)
+                    texto_m = limpar_texto_ocr(res_m.texto)
+                    diag_m: Dict[str, object] = {
+                        "pre_analise": res_prep.get("info", {}).get("pre_analise", {}),
+                        "motor": motor.lower(),
+                    }
+                    if colaborar_ia and texto_m:
+                        from .verificacao import avaliar, revisar_linhas_com_ia
+                        av_m = avaliar(texto_m, palavras_confianca=res_m.palavras)
+                        texto_m, info_rev = revisar_linhas_com_ia(texto_m, av_m.get("linhas_suspeitas"))
+                        diag_m["verificacao"] = av_m
+                        diag_m["revisao_ia"] = info_rev
                     return ResultadoOCR(
-                        texto=limpar_texto_ocr(res_m.texto),
+                        texto=texto_m,
                         confianca_ocr=round(res_m.confianca, 2),
-                        tempos_ms=tempos
+                        tempos_ms=tempos,
+                        diagnostico=diag_m,
                     )
             except Exception as e_motor:
                 logger.debug("Motor %s indisponível: %s, usando Tesseract", motor, e_motor)
@@ -280,12 +292,14 @@ def processar_imagem_completo(
         config = '--oem 3 --psm 3 -l por+eng'
         tempos_ms: Dict[str, float] = {}
 
-        # ---- Pipeline novo (OpenCV) ----
+        # ---- Pipeline novo (OpenCV + Pré-Análise) ----
+        img_adaptativa = None
         try:
             from .preprocessamento import preprocessar_para_ocr
             res = preprocessar_para_ocr(caminho_completo)
             img_binaria = res.get("binaria")
             img_cinza = res.get("cinza_normalizada")
+            img_adaptativa = res.get("adaptativa")
             info_prep = res.get("info", {})
             tempos_ms.update(info_prep.get("tempos_ms", {}))
             tempos_ms["preprocessamento"] = info_prep.get("tempo_ms", 0.0)
@@ -297,33 +311,59 @@ def processar_imagem_completo(
             info_prep = {}
             tempos_ms["preprocessamento"] = 0.0
 
+        pre_analise = info_prep.get("pre_analise", {}) if isinstance(info_prep, dict) else {}
+        perfil = pre_analise.get("perfil", "scan_limpo")
+
         from .config import get_config_value
         limiar_segunda = float(get_config_value("conf_limiar_segunda_tentativa", 91.0))
 
         t_ocr_total_0 = time.perf_counter()
         melhor_texto: str = ""
         melhor_conf: float = -1.0
+        candidato_escolhido = "binaria"
 
-        # Avaliação preguiçosa: 1º candidato = binária
-        if img_binaria is not None:
+        def _score_candidato(txt_cand: str, conf_cand: float) -> float:
+            txt_l = limpar_texto_ocr(txt_cand)
+            if not txt_l:
+                return -1.0
             try:
-                texto_bin, conf_bin = _ocr_com_confianca(img_binaria, config)
+                from .verificacao import avaliar
+                sc_v = float(avaliar(txt_l).get("score", 0.5))
+                return (conf_cand * 0.70) + (sc_v * 30.0)
             except Exception:
-                try:
-                    texto_bin = pytesseract.image_to_string(img_binaria, lang='por')
-                    conf_bin = 0.0
-                except Exception:
-                    texto_bin, conf_bin = "", 0.0
-            melhor_texto, melhor_conf = texto_bin or "", conf_bin
+                return conf_cand
 
-        # 2º candidato = cinza normalizada (só se confiança da binária < limiar)
-        if melhor_conf < limiar_segunda and img_cinza is not None:
+        # Em documentos texturizados (RG, CNH, Certidão), testar cinza_normalizada primeiro pois Otsu pode borrar fundo
+        ordem_candidatos = []
+        if perfil == "documento_texturizado":
+            if img_cinza is not None:
+                ordem_candidatos.append(("cinza_normalizada", img_cinza))
+            if img_adaptativa is not None:
+                ordem_candidatos.append(("adaptativa", img_adaptativa))
+            if img_binaria is not None:
+                ordem_candidatos.append(("binaria", img_binaria))
+        else:
+            if img_binaria is not None:
+                ordem_candidatos.append(("binaria", img_binaria))
+            if img_cinza is not None:
+                ordem_candidatos.append(("cinza_normalizada", img_cinza))
+            if img_adaptativa is not None:
+                ordem_candidatos.append(("adaptativa", img_adaptativa))
+
+        melhor_score_comp = -1.0
+        for idx_c, (nome_cand, img_cand) in enumerate(ordem_candidatos):
+            if idx_c > 0 and melhor_conf >= limiar_segunda:
+                break
             try:
-                texto_cinza, conf_cinza = _ocr_com_confianca(img_cinza, config)
+                txt_c, conf_c = _ocr_com_confianca(img_cand, config)
             except Exception:
-                texto_cinza, conf_cinza = "", 0.0
-            if conf_cinza > melhor_conf:
-                melhor_texto, melhor_conf = texto_cinza or "", conf_cinza
+                txt_c, conf_c = "", 0.0
+            sc_c = _score_candidato(txt_c, conf_c)
+            if sc_c > melhor_score_comp:
+                melhor_score_comp = sc_c
+                melhor_texto = txt_c or ""
+                melhor_conf = conf_c
+                candidato_escolhido = nome_cand
 
         tempo_ocr = round((time.perf_counter() - t_ocr_total_0) * 1000, 1)
         tempos_ms["ocr"] = tempo_ocr
@@ -331,16 +371,39 @@ def processar_imagem_completo(
 
         texto_limpo = limpar_texto_ocr(melhor_texto)
 
-        # Fallback: se o texto ficou muito curto, tentar imagem original
+        # Fallback: se o texto ficou muito curto, tentar imagem original com PSM 6 (bloco esparso/cartão)
         if len(texto_limpo) < 25:
             try:
                 pil_original = Image.open(caminho_completo)
                 pil_original = corrigir_orientacao(pil_original)
-                texto_alt, conf_alt = _ocr_com_confianca(pil_original, config)
+                texto_alt, conf_alt = _ocr_com_confianca(pil_original, '--oem 3 --psm 6 -l por+eng')
                 texto_alt_limpo = limpar_texto_ocr(texto_alt or "")
                 if len(texto_alt_limpo) > len(texto_limpo):
                     texto_limpo = texto_alt_limpo
                     melhor_conf = conf_alt
+                    candidato_escolhido = "original_psm6"
+            except Exception:
+                pass
+
+        diagnostico: Dict[str, object] = {
+            "pre_analise": pre_analise,
+            "candidato_escolhido": candidato_escolhido,
+            "motor": "tesseract",
+        }
+
+        if texto_limpo:
+            try:
+                from .verificacao import avaliar, revisar_linhas_com_ia
+                av = avaliar(texto_limpo)
+                diagnostico["verificacao"] = {
+                    "score": av.get("score", 0.0),
+                    "linhas_suspeitas_qtd": len(av.get("linhas_suspeitas", [])),
+                }
+                if colaborar_ia and av.get("linhas_suspeitas"):
+                    t_ia0 = time.perf_counter()
+                    texto_limpo, info_rev = revisar_linhas_com_ia(texto_limpo, av.get("linhas_suspeitas"))
+                    tempos_ms["revisao_ia"] = round((time.perf_counter() - t_ia0) * 1000, 1)
+                    diagnostico["revisao_ia"] = info_rev
             except Exception:
                 pass
 
@@ -353,7 +416,7 @@ def processar_imagem_completo(
                 modelo="por+eng",
                 latencia_ms=tempo_ocr,
                 status="ok" if texto_limpo else "falha",
-                extra={"tempos_ms": tempos_ms, "confianca": melhor_conf}
+                extra={"tempos_ms": tempos_ms, "confianca": melhor_conf, "perfil": perfil}
             )
         except Exception:
             pass
@@ -365,6 +428,7 @@ def processar_imagem_completo(
             texto=texto_limpo,
             confianca_ocr=round(melhor_conf, 2),
             tempos_ms=tempos_ms,
+            diagnostico=diagnostico,
         )
 
     except Exception as e:

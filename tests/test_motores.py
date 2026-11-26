@@ -62,3 +62,42 @@ def test_verificacao_texto_vazio():
     res = verificacao.avaliar("")
     assert res["score"] == 0.0
     assert res["precisa_revisao"] is True
+
+
+def test_guardiao_fidelidade_rejeita_alteracao_de_numeros_ou_reescrita():
+    # Correção óptica legítima de caractere deve ser aceita
+    assert verificacao._linha_fiel_ao_original(
+        "Diretora do Instituto de kdentificacho",
+        "Diretora do Instituto de Identificação",
+    ) is True
+
+    # Qualquer alteração em dígitos de CPF/data deve ser bloqueada
+    assert verificacao._linha_fiel_ao_original(
+        "CPF: 050.393.461-58",
+        "CPF: 050.393.461-99",
+    ) is False
+
+    # Reescrita/invenção longa deve ser bloqueada
+    assert verificacao._linha_fiel_ao_original(
+        "Secretaria Municipal",
+        "Secretaria Municipal de Administração e Finanças do Estado",
+    ) is False
+
+
+def test_pre_analise_imagem_perfis():
+    import numpy as np
+    from codigo.preprocessamento import pre_analisar_imagem
+
+    # Imagem limpa branca com texto escuro simulado
+    limpa = np.full((600, 800, 3), 245, dtype=np.uint8)
+    limpa[100:110, 100:700] = 15
+    limpa[150:160, 100:650] = 15
+    info_limpa = pre_analisar_imagem(limpa)
+    assert "perfil" in info_limpa
+    assert "nitidez" in info_limpa
+
+    # Imagem colorida saturada (simulando documento plástico verde/colorido)
+    colorida = np.zeros((400, 600, 3), dtype=np.uint8)
+    colorida[:, :] = (120, 185, 110)
+    info_col = pre_analisar_imagem(colorida)
+    assert info_col["perfil"] == "documento_texturizado"

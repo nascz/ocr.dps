@@ -194,6 +194,46 @@ class GerenciadorDocumentos:
         """Retorna estatísticas dos documentos processados."""
         return self.db.obter_estatisticas()
 
+    def reclassificar_todos(self, usar_ia_local: bool = False) -> Dict[str, int]:
+        """Reclassifica todos os documentos salvos no banco usando os textos extraídos."""
+        import sqlite3
+        conn = sqlite3.connect(self.db.db_path)
+        conn.row_factory = sqlite3.Row
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT d.id, d.nome_arquivo, d.tipo, t.texto
+            FROM documentos d
+            LEFT JOIN textos_extraidos t ON d.id = t.documento_id
+        """)
+        rows = cur.fetchall()
+
+        alterados = 0
+        total = len(rows)
+        for r in rows:
+            texto = r["texto"] or ""
+            nome = r["nome_arquivo"] or ""
+            if not texto.strip() and not nome.strip():
+                continue
+            novo_tipo, nova_conf = classificar_documento(
+                texto=texto,
+                nome_arquivo=nome,
+                usar_ia_local=usar_ia_local,
+            )
+            nova_macro = obter_macro_categoria(novo_tipo)
+            if novo_tipo != (r["tipo"] or ""):
+                alterados += 1
+            cur.execute(
+                """
+                UPDATE documentos
+                SET tipo = ?, categoria_padrao = ?, tipo_confianca = ?
+                WHERE id = ?
+                """,
+                (novo_tipo, nova_macro, float(nova_conf), r["id"]),
+            )
+        conn.commit()
+        conn.close()
+        return {"total": total, "alterados": alterados}
+
 
 def exportar_para_csv(gerenciador: 'GerenciadorDocumentos', dest_dir: Optional[str] = None) -> Optional[str]:
     """Exporta dados do gerenciador para CSV."""

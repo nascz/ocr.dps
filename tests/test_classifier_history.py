@@ -21,6 +21,29 @@ def test_classificacao_documentos_academicos():
     assert obter_macro_categoria(tipo_decl) == "Acadêmico / Escolar"
 
 
+def test_classificacao_documentos_civis_sem_falso_diploma():
+    texto_rg = (
+        "REPÚBLICA FEDERATIVA DO BRASIL\nEstado de Mato Grosso\n"
+        "Secretaria de Segurança Pública\nPOLITEC - Instituto de Identificação\n"
+        "Registro Geral - CPF\nNome: JOAO EXEMPLO"
+    )
+    tipo_rg, _ = classificar_documento(texto=texto_rg, usar_ia_local=False)
+    assert tipo_rg == "rg / identidade"
+    assert obter_macro_categoria(tipo_rg) == "Identificação / Civil"
+
+    texto_cnh = "REPÚBLICA FEDERATIVA DO BRASIL\nCARTEIRA NACIONAL DE HABILITAÇÃO\nSENATRAN - DETRAN"
+    tipo_cnh, _ = classificar_documento(texto=texto_cnh, usar_ia_local=False)
+    assert tipo_cnh == "cnh"
+
+    texto_obito = "REGISTRO CIVIL DAS PESSOAS NATURAIS\nCERTIDÃO DE ÓBITO\nData do falecimento: 01/01/2025"
+    tipo_obito, _ = classificar_documento(texto=texto_obito, usar_ia_local=False)
+    assert tipo_obito == "certidão de óbito"
+
+    texto_guia = "PREFEITURA MUNICIPAL DE BARRA DO BUGRES\nSECRETARIA MUNICIPAL\nTAXA DE SEPULTAMENTO"
+    tipo_guia, _ = classificar_documento(texto=texto_guia, usar_ia_local=False)
+    assert tipo_guia == "guia / taxa municipal"
+
+
 def test_gerenciador_adicionar_documento_com_confianca_e_macro_categoria():
     with tempfile.TemporaryDirectory() as tmpdir:
         db_path = os.path.join(tmpdir, "test_doc.db")

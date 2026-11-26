@@ -53,6 +53,66 @@ def _ordenar_pontos(pts: np.ndarray) -> np.ndarray:
     )
 
 
+# ------------------------------------------------- 0) pré-análise da imagem
+def pre_analisar_imagem(bgr: np.ndarray) -> Dict[str, Any]:
+    """Analisa qualidade óptica e perfil do documento antes do pré-processamento OCR.
+
+    Mede nitidez (variância do Laplaciano), brilho médio, contraste (desvio padrão)
+    e textura de fundo para evitar que binarizações agressivas destruam documentos
+    coloridos/texturizados (como RG, CNH e certidões) ou imagens borradas.
+    """
+    h, w = bgr.shape[:2]
+    escala = min(1.0, 900.0 / float(max(h, w, 1)))
+    amostra = (
+        cv2.resize(bgr, (max(1, int(w * escala)), max(1, int(h * escala))), interpolation=cv2.INTER_AREA)
+        if escala < 1.0 else bgr
+    )
+    cinza = cv2.cvtColor(amostra, cv2.COLOR_BGR2GRAY)
+
+    nitidez = float(cv2.Laplacian(cinza, cv2.CV_64F).var())
+    brilho = float(np.mean(cinza))
+    contraste = float(np.std(cinza))
+
+    # Medir saturação de cor para detectar fundo guilhoche/colorido (RG, CNH, Certidão)
+    hsv = cv2.cvtColor(amostra, cv2.COLOR_BGR2HSV)
+    saturacao_media = float(np.mean(hsv[:, :, 1]))
+
+    # Classificar perfil físico do documento
+    if saturacao_media > 28.0 or (contraste < 42.0 and 95.0 <= brilho <= 215.0):
+        perfil = "documento_texturizado"
+    elif brilho < 115.0 or contraste < 35.0:
+        perfil = "foto_sombra"
+    elif nitidez < 95.0:
+        perfil = "baixa_nitidez"
+    else:
+        perfil = "scan_limpo"
+
+    return {
+        "perfil": perfil,
+        "nitidez": round(nitidez, 1),
+        "brilho_medio": round(brilho, 1),
+        "contraste_std": round(contraste, 1),
+        "saturacao_media": round(saturacao_media, 1),
+        "resolucao": f"{w}x{h}",
+    }
+
+
+def realcar_nitidez_suave(cinza: np.ndarray) -> np.ndarray:
+    """Aplica unsharp mask controlado para recuperar bordas de letras sem criar halo."""
+    blur = cv2.GaussianBlur(cinza, (0, 0), sigmaX=1.2)
+    return cv2.addWeighted(cinza, 1.45, blur, -0.45, 0)
+
+
+def binarizar_adaptativo_suave(cinza: np.ndarray) -> np.ndarray:
+    """CLAHE + limiarização adaptativa Gaussiana ideal para RG, CNH e fundos com marca d'água."""
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    eq = clahe.apply(cinza)
+    suave = cv2.bilateralFilter(eq, 5, 35, 35)
+    return cv2.adaptiveThreshold(
+        suave, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 12
+    )
+
+
 # ------------------------------------------------- 1) detectar a folha (cantos)
 def _quadrilatero(binaria: np.ndarray, area_total: int) -> Optional[np.ndarray]:
     """Procura o maior quadrilátero convexo na imagem binária."""
@@ -288,10 +348,12 @@ def preprocessar_para_ocr(
     info: Dict[str, Any] = {}
     tempos_etapas: Dict[str, float] = {}
 
-    # 1. Carregar respeitando EXIF
+    # 1. Carregar respeitando EXIF + Pré-Análise Óptica
     t_passo = time.perf_counter()
     bgr = carregar_bgr(caminho)
     info["dimensoes_originais"] = (bgr.shape[1], bgr.shape[0])
+    pre_analise = pre_analisar_imagem(bgr)
+    info["pre_analise"] = pre_analise
     etapas: Dict[str, np.ndarray] = {"01_original": bgr}
     tempos_etapas["carregamento"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
@@ -312,9 +374,11 @@ def preprocessar_para_ocr(
     bgr = escalar_para_ocr(bgr)
     tempos_etapas["escala"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
-    # 4. Converter para cinza e normalizar iluminação
+    # 4. Converter para cinza e normalizar iluminação conforme pré-análise
     t_passo = time.perf_counter()
     cinza = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    if pre_analise.get("perfil") == "baixa_nitidez":
+        cinza = realcar_nitidez_suave(cinza)
     norm = normalizar_iluminacao(cinza)
     tempos_etapas["iluminacao"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
@@ -334,10 +398,15 @@ def preprocessar_para_ocr(
     etapas["04_normalizada"] = norm
     tempos_etapas["deskew"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
-    # 7. Binarizar
+    # 7. Binarizar (Otsu + Adaptativa suave se documento texturizado/sombra)
     t_passo = time.perf_counter()
     binaria = binarizar(norm)
     etapas["05_binaria"] = binaria
+    adaptativa_pil = None
+    if pre_analise.get("perfil") in ("documento_texturizado", "foto_sombra"):
+        adapt_np = binarizar_adaptativo_suave(norm)
+        etapas["06_adaptativa"] = adapt_np
+        adaptativa_pil = _para_pil(adapt_np)
     tempos_etapas["binarizacao"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
     info["tempo_ms"] = round((time.perf_counter() - t0) * 1000, 1)
@@ -356,5 +425,6 @@ def preprocessar_para_ocr(
     return {
         "cinza_normalizada": _para_pil(norm),
         "binaria": _para_pil(binaria),
+        "adaptativa": adaptativa_pil,
         "info": info,
     }
