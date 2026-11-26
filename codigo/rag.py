@@ -200,32 +200,75 @@ def indexar_pendentes(
     }
 
 
+_STOPWORDS_BUSCA = {
+    "que", "qual", "quais", "como", "onde", "quem", "sobre", "para", "com",
+    "uma", "uns", "umas", "dos", "das", "nos", "nas", "por", "nao", "sim",
+    "esta", "este", "isso", "isto", "esse", "essa", "esses", "essas", "voce",
+    "meu", "minha", "documento", "documentos", "arquivo", "arquivos", "texto",
+    "escrito", "diz", "fala", "tem", "pode", "dizer", "sabe", "conteudo",
+    "mostrar", "ola", "oi", "bom", "boa", "dia", "tarde", "noite", "algum",
+    "alguma", "alguns", "algumas", "novidade", "novidades", "tudo", "bem",
+    "consegue", "conseguir", "interpretar", "erros", "erro", "semantica",
+    "mais", "importante", "importnte", "tivesse", "tivese", "informado",
+    "infarmado", "certo", "certa", "tinha", "dado", "nome", "seria", "foi",
+    "sao", "estao", "entre", "pelo", "pela", "dele", "dela", "nele", "nela",
+}
+
+
+def _norm_busca(s: str) -> str:
+    import unicodedata
+    nfkd = unicodedata.normalize("NFKD", s or "")
+    return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+
+
+def _limpar_stem_arquivo(nome: str) -> str:
+    """Remove extensões e sufixos gerados (_texto, _traduzido_pt) para comparar nomes de arquivo."""
+    import re
+    base = _norm_busca(os.path.basename(nome or ""))
+    base = re.sub(r"\.(jpg|jpeg|png|pdf|txt|bmp|tiff|webp)$", "", base)
+    base = re.sub(r"_(texto|traduzido_pt|traduzido)$", "", base)
+    return base.strip()
+
+
+def extrair_termos_relevantes(consulta: str) -> List[str]:
+    """Extrai termos informativos da consulta ignorando saudações e palavras vazias."""
+    import re
+    c_norm = _norm_busca(consulta)
+    # Remove sufixo _texto colado em nomes de arquivo citados pelo usuário
+    c_norm = re.sub(r"_texto\b", "", c_norm)
+    brutos = re.findall(r"[a-z0-9]{3,}", c_norm)
+    vistos = set()
+    termos = []
+    for t in brutos:
+        if t not in _STOPWORDS_BUSCA and t not in vistos:
+            vistos.add(t)
+            termos.append(t)
+    return termos
+
+
+def eh_conversa_casual(consulta: str) -> bool:
+    """Retorna True se a mensagem for apenas saudação/conversa sem termos de busca."""
+    return len(extrair_termos_relevantes(consulta)) == 0
+
+
 def _buscar_lexical_e_arquivo(
     consulta: str,
     k: int = 5,
     filtros: Optional[Dict[str, Any]] = None,
     db_path: Optional[str] = None
 ) -> List[Trecho]:
-    """Busca complementar por nome de arquivo e palavras-chave no SQLite."""
+    """Busca híbrida lexical com resolução exata de arquivo, ponderação IDF e fuzzy OCR."""
+    import math
     import re
-    import unicodedata
 
-    def _norm(s: str) -> str:
-        nfkd = unicodedata.normalize("NFKD", s or "")
-        return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+    try:
+        from rapidfuzz import fuzz
+    except ImportError:
+        fuzz = None
 
-    consulta_norm = _norm(consulta)
-    stopwords = {
-        "que", "qual", "quais", "como", "onde", "quem", "sobre", "para", "com",
-        "uma", "uns", "umas", "dos", "das", "nos", "nas", "por", "nao", "sim",
-        "esta", "este", "isso", "isto", "esse", "essa", "voce", "meu", "minha",
-        "documento", "documentos", "arquivo", "arquivos", "texto", "escrito",
-        "diz", "fala", "tem", "pode", "dizer", "sabe", "conteudo", "mostrar",
-    }
-    termos = [
-        t for t in re.findall(r"[a-z0-9_.\-]{3,}", consulta_norm)
-        if t not in stopwords
-    ]
+    consulta_norm = _norm_busca(consulta)
+    consulta_sem_sufixo = re.sub(r"_texto\b", "", consulta_norm)
+    termos = extrair_termos_relevantes(consulta)
     if not termos:
         return []
 
@@ -234,7 +277,6 @@ def _buscar_lexical_e_arquivo(
     conn.row_factory = sqlite3.Row
     cursor = conn.cursor()
 
-    # 1. Tentar match direto no nome do arquivo
     cursor.execute('''
         SELECT c.id as chunk_id, c.conteudo, c.ordem, c.pagina,
                t.documento_id, d.nome_arquivo, d.tipo, d.categoria_padrao
@@ -244,80 +286,111 @@ def _buscar_lexical_e_arquivo(
         ORDER BY c.id DESC
     ''')
     rows = cursor.fetchall()
+
+    # Também buscar textos_extraidos que não possuem chunks
+    cursor.execute('''
+        SELECT t.id as texto_id, t.texto, t.documento_id, d.nome_arquivo, d.tipo, d.categoria_padrao
+        FROM textos_extraidos t
+        JOIN documentos d ON t.documento_id = d.id
+        WHERE t.id NOT IN (SELECT DISTINCT texto_id FROM chunks)
+        ORDER BY t.id DESC
+    ''')
+    rows_sem_chunk = cursor.fetchall()
     conn.close()
 
-    candidatos: List[Trecho] = []
+    registros = []
     for r in rows:
-        tipo_doc = r["tipo"] or "genérico"
-        cat_doc = r["categoria_padrao"] or "Administrativo / Geral"
+        registros.append({
+            "chunk_id": int(r["chunk_id"]),
+            "doc_id": r["documento_id"],
+            "nome_arquivo": r["nome_arquivo"] or "",
+            "pagina": r["pagina"],
+            "conteudo": r["conteudo"] or "",
+            "tipo": r["tipo"] or "genérico",
+            "categoria": r["categoria_padrao"] or "Administrativo / Geral",
+            "ordem": r["ordem"] or 0,
+        })
+    for r in rows_sem_chunk:
+        registros.append({
+            "chunk_id": -int(r["texto_id"]),
+            "doc_id": r["documento_id"],
+            "nome_arquivo": r["nome_arquivo"] or "",
+            "pagina": 1,
+            "conteudo": (r["texto"] or "")[:1200],
+            "tipo": r["tipo"] or "genérico",
+            "categoria": r["categoria_padrao"] or "Administrativo / Geral",
+            "ordem": 0,
+        })
+
+    if not registros:
+        return []
+
+    # Pré-normalizar registros e calcular DF (document frequency) para IDF real
+    n_total = len(registros)
+    df: Dict[str, int] = {t: 0 for t in termos}
+    prep = []
+    for reg in registros:
         if filtros:
             if filtros.get("tipo") and filtros["tipo"].lower() != "todos":
-                if tipo_doc.lower() != filtros["tipo"].lower():
+                if reg["tipo"].lower() != filtros["tipo"].lower():
                     continue
             if filtros.get("categoria") and filtros["categoria"].lower() != "todas":
-                if cat_doc.lower() != filtros["categoria"].lower():
+                if reg["categoria"].lower() != filtros["categoria"].lower():
                     continue
-            if filtros.get("doc_id") and r["documento_id"] != filtros["doc_id"]:
+            if filtros.get("doc_id") and reg["doc_id"] != filtros["doc_id"]:
                 continue
 
-        nome_norm = _norm(r["nome_arquivo"] or "")
-        conteudo_norm = _norm(r["conteudo"] or "")
-
-        score_lex = 0.0
+        stem = _limpar_stem_arquivo(reg["nome_arquivo"])
+        c_norm = _norm_busca(reg["conteudo"])
         for t in termos:
-            if t in nome_norm:
-                score_lex += 1.5
-            if t in conteudo_norm:
-                score_lex += 0.4
+            if t in c_norm or t in stem:
+                df[t] += 1
+        prep.append((reg, stem, c_norm))
 
-        if score_lex > 0:
-            candidatos.append(Trecho(
-                chunk_id=r["chunk_id"],
-                doc_id=r["documento_id"],
-                nome_arquivo=r["nome_arquivo"],
-                pagina=r["pagina"],
-                conteudo=r["conteudo"],
-                score=min(0.99, score_lex / max(len(termos), 1)),
-                tipo=tipo_doc,
-                categoria=cat_doc,
-                ordem=r["ordem"]
-            ))
+    if not prep:
+        return []
 
-    # 2. Fallback em textos_extraidos para documentos que ainda não têm chunks
-    if not candidatos:
-        conn = sqlite3.connect(db.db_path)
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        cursor.execute('''
-            SELECT t.id as texto_id, t.texto, t.documento_id, d.nome_arquivo, d.tipo, d.categoria_padrao
-            FROM textos_extraidos t
-            JOIN documentos d ON t.documento_id = d.id
-            ORDER BY t.id DESC
-        ''')
-        rows_txt = cursor.fetchall()
-        conn.close()
+    idf: Dict[str, float] = {
+        t: math.log((n_total + 1.0) / (df[t] + 1.0)) + 1.0
+        for t in termos
+    }
+    soma_idf_max = sum(idf.values()) or 1.0
+    termos_fuzzy = [t for t in termos if len(t) >= 5 and t.isalpha()]
 
-        for r in rows_txt:
-            nome_norm = _norm(r["nome_arquivo"] or "")
-            texto_bruto = r["texto"] or ""
-            conteudo_norm = _norm(texto_bruto)
-            score_lex = 0.0
-            for t in termos:
-                if t in nome_norm:
-                    score_lex += 1.5
-                if t in conteudo_norm:
-                    score_lex += 0.4
-            if score_lex > 0:
+    candidatos: List[Trecho] = []
+    for reg, stem, c_norm in prep:
+        pontos = 0.0
+        match_arquivo_exato = bool(len(stem) >= 4 and stem in consulta_sem_sufixo)
+        if match_arquivo_exato:
+            pontos += soma_idf_max * 2.5
+
+        for t in termos:
+            peso = idf[t]
+            if t in stem:
+                pontos += peso * 1.8
+            elif t in c_norm:
+                pontos += peso
+            elif fuzz is not None and t in termos_fuzzy and len(c_norm) >= 5:
+                # Tolerância a erros de OCR (ex.: 'ludgero' vs '1udugerto')
+                sim = fuzz.partial_ratio(t, c_norm)
+                if sim >= 76.0:
+                    pontos += peso * ((sim / 100.0) * 0.85)
+
+        if pontos > 0:
+            # Penalização leve de tamanho para evitar que PDFs gigantes abafem documentos curtos
+            fator_tam = 1.0 + 0.12 * min(len(c_norm) / 500.0, 3.0)
+            score_norm = 0.99 if match_arquivo_exato else min(0.95, (pontos / soma_idf_max) / fator_tam)
+            if score_norm >= 0.18:
                 candidatos.append(Trecho(
-                    chunk_id=-int(r["texto_id"]),
-                    doc_id=r["documento_id"],
-                    nome_arquivo=r["nome_arquivo"],
-                    pagina=1,
-                    conteudo=texto_bruto[:1200],
-                    score=min(0.99, score_lex / max(len(termos), 1)),
-                    tipo=r["tipo"] or "genérico",
-                    categoria=r["categoria_padrao"] or "Administrativo / Geral",
-                    ordem=0,
+                    chunk_id=reg["chunk_id"],
+                    doc_id=reg["doc_id"],
+                    nome_arquivo=reg["nome_arquivo"],
+                    pagina=reg["pagina"],
+                    conteudo=reg["conteudo"],
+                    score=round(score_norm, 4),
+                    tipo=reg["tipo"],
+                    categoria=reg["categoria"],
+                    ordem=reg["ordem"],
                 ))
 
     candidatos.sort(key=lambda t: (t.score, -t.ordem), reverse=True)
@@ -469,13 +542,16 @@ def responder(
     contexto_str = "\n\n---\n\n".join(contexto_blocos)
 
     system_prompt = (
-        "Você é um assistente acadêmico e analista de documentos do Sistema OCR da UNEMAT.\n"
-        "REGRAS OBRIGATÓRIAS:\n"
-        "1. Responda única e exclusivamente com base nos trechos fornecidos abaixo.\n"
-        "2. Se a informação solicitada não estiver expressa nos trechos, responda com clareza: "
-        "'Não encontrei essa informação nos documentos consultados.'\n"
-        "3. Sempre cite a fonte dos dados no formato exato [arquivo, p.N] ao mencionar uma informação.\n"
-        "4. Não invente ou presuma fatos externos.\n\n"
+        "Você é um assistente analítico de documentos do Sistema OCR da UNEMAT.\n"
+        "DIRETRIZES OBRIGATÓRIAS:\n"
+        "1. Baseie todos os dados factuais (nomes, datas, números, conteúdo) EXCLUSIVAMENTE nos trechos extraídos abaixo, "
+        "citando sempre a fonte no formato [arquivo, p.N].\n"
+        "2. Nunca invente informações externas que não constem nos trechos.\n"
+        "3. Os trechos vêm de OCR e podem conter ruídos ou trocas de caracteres (ex.: '1UDUGERTO' em vez de 'LUDGERO', "
+        "datas com dígito trocado como '26/63/1935' em vez de '26/03/1935'). Quando o usuário perguntar sobre o conteúdo "
+        "ou pedir para interpretar erros de OCR/semântica, mostre o que está literal no texto extraído e explique a leitura/interpretação provável.\n"
+        "4. Apenas se nenhum dos trechos abaixo tiver relação com a pergunta, responda: "
+        "'Não encontrei essa informação nos documentos consultados.'\n\n"
         f"TRECHOS EXTRAÍDOS DOS DOCUMENTOS:\n{contexto_str}"
     )
 

@@ -135,7 +135,7 @@ class OCRguiModerna:
         
         self.update_btn = ctk.CTkButton(
             right_header,
-            text="Atualizar",
+            text="Verificar Atualizações",
             font=("Segoe UI", 9),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
@@ -145,7 +145,7 @@ class OCRguiModerna:
             corner_radius=5,
             command=self.verificar_atualizacoes,
             height=28,
-            width=120
+            width=155
         )
         self.update_btn.pack(pady=2)
         

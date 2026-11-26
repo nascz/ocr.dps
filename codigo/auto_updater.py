@@ -102,6 +102,13 @@ class UpdateChecker:
                     'release_notes': self.release_notes
                 })
                 
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                # Repositório ainda não possui Releases publicadas no GitHub
+                result['available'] = False
+                result['error'] = None
+            else:
+                result['error'] = f"Erro HTTP {e.code}: {e.reason}"
         except urllib.error.URLError as e:
             result['error'] = f"Erro de conexão: {str(e)}"
         except json.JSONDecodeError as e:

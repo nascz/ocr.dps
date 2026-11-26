@@ -81,14 +81,53 @@ class StatsPanel(ctk.CTkFrame):
         self.atualizar_stats()
 
     def _gerar_relatorio(self) -> None:
-        """Gera relatório estatístico e exibe em pop-up."""
+        """Gera relatório estatístico e exibe em janela dedicada."""
         try:
-            from tkinter import messagebox
+            import os
             from .history import GerenciadorDocumentos, gerar_relatorio_estatisticas
             db_path = getattr(self.db, "db_path", None)
-            gerenciador = GerenciadorDocumentos(resultados_dir="", db_path=db_path)
+            raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            res_dir = os.path.join(raiz, "resultados", "textos_extraidos")
+            gerenciador = GerenciadorDocumentos(resultados_dir=res_dir, db_path=db_path)
             relatorio = gerar_relatorio_estatisticas(gerenciador)
-            messagebox.showinfo("Relatório Estatístico", relatorio)
+
+            win = ctk.CTkToplevel(self)
+            win.title("Relatório Estatístico do Sistema OCR")
+            win.geometry("620x460")
+            win.configure(fg_color=PALETA["fundo_escuro"])
+            try:
+                win.transient(self.winfo_toplevel())
+                win.grab_set()
+            except Exception:
+                pass
+
+            box = ctk.CTkTextbox(
+                win,
+                font=("Consolas", 11),
+                fg_color=PALETA["console_bg"],
+                text_color=PALETA["texto_principal"],
+                border_width=1,
+                border_color=PALETA["borda_aero"],
+                corner_radius=6,
+            )
+            box.pack(fill="both", expand=True, padx=14, pady=(14, 10))
+            box.insert("1.0", relatorio)
+            box.configure(state="disabled")
+
+            ctk.CTkButton(
+                win,
+                text="Fechar",
+                font=("Segoe UI", 10, "bold"),
+                fg_color=PALETA["botao_secundario"],
+                hover_color=PALETA["borda_aero"],
+                text_color=PALETA["texto_principal"],
+                border_width=1,
+                border_color=PALETA["borda_aero"],
+                corner_radius=5,
+                command=win.destroy,
+                width=100,
+                height=30,
+            ).pack(pady=(0, 12))
         except Exception as e:
             from tkinter import messagebox
             messagebox.showerror("Erro", f"Erro ao gerar relatório: {e}")
@@ -111,9 +150,11 @@ class StatsPanel(ctk.CTkFrame):
         try:
             stats = self.db.obter_estatisticas()
 
-            # Consultar contagem de chunks/textos no SQLite
+            # Consultar contagem de chunks/textos e precisão real (ignorando registros legados com 0.0)
             total_chunks = 0
             total_textos = 0
+            docs_com_prec = 0
+            prec_media_positiva = 0.0
             try:
                 import sqlite3
                 conn = sqlite3.connect(self.db.db_path)
@@ -122,6 +163,11 @@ class StatsPanel(ctk.CTkFrame):
                 total_textos = cur.fetchone()[0]
                 cur.execute("SELECT COUNT(*) FROM chunks")
                 total_chunks = cur.fetchone()[0]
+                cur.execute("SELECT COUNT(*), AVG(precisao) FROM documentos WHERE precisao > 0")
+                row_p = cur.fetchone()
+                if row_p and row_p[0]:
+                    docs_com_prec = int(row_p[0])
+                    prec_media_positiva = float(row_p[1] or 0.0)
                 conn.close()
             except Exception:
                 pass
@@ -138,8 +184,13 @@ class StatsPanel(ctk.CTkFrame):
 
             total_docs = stats.get("total_documentos", 0)
             tamanho_mb = stats.get("tamanho_total_mb", 0.0)
-            precisao = float(stats.get("precisao_media", 0.0) or 0.0)
-            prec_pct = precisao if precisao > 1.0 else (precisao * 100.0)
+            if docs_com_prec > 0:
+                prec_pct = prec_media_positiva if prec_media_positiva > 1.0 else (prec_media_positiva * 100.0)
+                sub_prec = f"em {docs_com_prec} medidos ({total_textos} textos)"
+            else:
+                precisao = float(stats.get("precisao_media", 0.0) or 0.0)
+                prec_pct = precisao if precisao > 1.0 else (precisao * 100.0)
+                sub_prec = f"{total_textos} textos extraídos"
 
             # Linha 1: 4 Cards KPI
             kpi_row = ctk.CTkFrame(self.frame_stats, fg_color="transparent")
@@ -149,7 +200,7 @@ class StatsPanel(ctk.CTkFrame):
 
             kpis = [
                 ("Documentos", str(total_docs), f"{tamanho_mb:.2f} MB em disco", PALETA["accent"]),
-                ("Precisão OCR", f"{prec_pct:.1f}%", f"{total_textos} textos extraídos", PALETA["sucesso"] if prec_pct >= 80.0 else PALETA["atencao"]),
+                ("Precisão OCR", f"{prec_pct:.1f}%", sub_prec, PALETA["sucesso"] if prec_pct >= 80.0 else PALETA["atencao"]),
                 ("Base Vetorial (RAG)", str(total_chunks), "chunks indexados", PALETA["accent_violet"]),
                 ("Execuções (OCR/LLM)", str(total_execs), f"{len(resumo_prov)} provedor(es)", PALETA["texto_destaque"]),
             ]

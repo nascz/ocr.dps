@@ -192,15 +192,18 @@ class ChatPanel(ctk.CTkFrame):
                     ultima_pergunta = msg.get("content", "").strip()
                     break
 
-            # 1. Tentar responder via RAG (busca semântica nos 6.800+ chunks/embeddings)
+            # 1. Verificar se é apenas saudação/conversa casual (sem termos de busca documental)
             resp_rag = None
+            casual = False
             try:
-                from .rag import responder
-                resp_rag = responder(
-                    pergunta=ultima_pergunta,
-                    historico=historico[:-1] if len(historico) > 1 else [],
-                    k=4,
-                )
+                from .rag import responder, eh_conversa_casual
+                casual = eh_conversa_casual(ultima_pergunta)
+                if not casual:
+                    resp_rag = responder(
+                        pergunta=ultima_pergunta,
+                        historico=historico[:-1] if len(historico) > 1 else [],
+                        k=5,
+                    )
             except Exception:
                 resp_rag = None
 
@@ -213,11 +216,23 @@ class ChatPanel(ctk.CTkFrame):
                 self.conversa.adicionar_mensagem(resp_rag.texto, role="assistant")
                 return
 
-            # 2. Caso a busca semântica não retorne trechos para a pergunta
+            # 2. Conversa casual ou busca sem trechos correspondentes
+            info_base = ""
+            try:
+                from .database import Database
+                st = Database().obter_estatisticas()
+                info_base = f" Há atualmente {st.get('total_documentos', 0)} documentos indexados para consulta."
+            except Exception:
+                pass
+
             system_msg = (
-                "Você é o assistente do Sistema OCR de Documentos. "
-                "Não invente conteúdo de documentos. Se o usuário perguntar sobre um arquivo específico "
-                "que não retornou trechos na busca, peça para informar o nome do arquivo ou palavras-chave do texto."
+                "Você é o assistente do Sistema OCR de Documentos (UNEMAT)."
+                f"{info_base} "
+                "Responda de forma cordial, objetiva e direta. "
+                "Se o usuário estiver apenas cumprimentando, cumprimente de volta e diga que ele pode pesquisar "
+                "por nomes de pessoas, termos do texto ou nome do arquivo (ex.: 20260810_082038). "
+                "Se ele pediu dados de um documento que a busca não encontrou, avise que nenhum trecho correspondeu "
+                "e peça palavras-chave ou o nome do arquivo."
             )
 
             messages = [

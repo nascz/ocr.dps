@@ -37,28 +37,43 @@ def gerar_embedding(texto: str) -> Optional[np.ndarray]:
     return None
 
 
-def _ollama_embedding(texto: str) -> Optional[np.ndarray]:
-    """Gera embedding usando Ollama local (nomic-embed-text) via HTTP."""
+def _ollama_embed_batch(textos: List[str], modelo: str = "nomic-embed-text") -> Optional[List[np.ndarray]]:
+    """Gera embeddings em lote usando Ollama local (/api/embed) em dimensão nativa (768d)."""
+    if not textos:
+        return None
     try:
         import httpx
         host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/v1").rstrip("/")
-        resp = httpx.post(
-            f"{host}/api/embed",
-            json={"model": "nomic-embed-text", "input": texto},
-            timeout=10.0,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        embeddings = data.get("embeddings") or []
-        vetor = embeddings[0] if embeddings else None
-        if vetor:
-            # Normalizar para 384 dims se necessário
-            if len(vetor) != 384:
-                vetor = vetor[:384] if len(vetor) >= 384 else np.pad(vetor, (0, 384 - len(vetor)))
-            return np.array(vetor, dtype=np.float32)
+        vetores: List[np.ndarray] = []
+        batch_size = 64
+        for i in range(0, len(textos), batch_size):
+            lote = textos[i: i + batch_size]
+            resp = httpx.post(
+                f"{host}/api/embed",
+                json={"model": modelo, "input": lote},
+                timeout=30.0,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            embs = data.get("embeddings") or []
+            if len(embs) != len(lote):
+                return None
+            for v in embs:
+                vetores.append(np.array(v, dtype=np.float32))
+        return vetores if vetores else None
     except Exception as e:
         print(f"Ollama falhou: {e}")
+        return None
 
+
+def _ollama_embedding(texto: str) -> Optional[np.ndarray]:
+    """Gera embedding unitário usando Ollama local (nomic-embed-text) via HTTP."""
+    res = _ollama_embed_batch([texto])
+    if res and len(res) == 1:
+        v = res[0]
+        if len(v) != 384:
+            v = v[:384] if len(v) >= 384 else np.pad(v, (0, 384 - len(v)))
+        return v
     return None
 
 
@@ -168,28 +183,33 @@ def _embedding_local(texto: str) -> Optional[np.ndarray]:
 
 def embed_textos(textos: List[str]) -> Optional[EmbeddingResult]:
     """
-    Gera embeddings para uma lista de textos.
-
-    Args:
-        textos: Lista de textos para gerar embeddings
-
-    Returns:
-        Objeto EmbeddingResult com os vetores, modelo e dimensao, ou None se falhar
+    Gera embeddings em lote para uma lista de textos.
+    Prioriza Ollama local (nomic-embed-text em 768d reais) e usa fallback determinístico se offline.
     """
     if not textos or all(not t.strip() for t in textos):
         return None
 
+    try:
+        from .config import load_config
+        cfg = load_config() or {}
+        modelo_cfg = cfg.get("embed_model", "nomic-embed-text")
+    except Exception:
+        modelo_cfg = "nomic-embed-text"
+
+    # 1. Tentar batch real no Ollama (rápido e sem truncar dimensão)
+    vetores_ollama = _ollama_embed_batch(textos, modelo=modelo_cfg)
+    if vetores_ollama and len(vetores_ollama) == len(textos):
+        dim = len(vetores_ollama[0])
+        return EmbeddingResult(
+            vetores=vetores_ollama,
+            modelo=modelo_cfg,
+            dim=dim,
+            degradado=False,
+        )
+
+    # 2. Fallback local determinístico (offline)
     vetores = []
-
     for texto in textos:
-        # 1. Tentar Ollama local (já tenta dentro de gerar_embedding)
-        emb = gerar_embedding(texto)
-        if emb is not None:
-            vetores.append(emb)
-            continue
-
-        # 2. Fallback local: embedding deterministico sem dependências externas
-        # Isso garante que o RAG funcione mesmo sem Ollama/Groq
         emb_local = _embedding_local(texto)
         if emb_local is not None:
             vetores.append(emb_local)
@@ -197,18 +217,13 @@ def embed_textos(textos: List[str]) -> Optional[EmbeddingResult]:
     if not vetores:
         return None
 
-    # Determinar dimensão a partir do primeiro vetor
     dim = len(vetores[0])
-
-    # Modelo - usar o modelo configurado ou padrão
-    try:
-        from .config import load_config
-        cfg = load_config() or {}
-        modelo = cfg.get("embed_model", "nomic-embed-text-local")
-    except Exception:
-        modelo = "nomic-embed-text-local"
-
-    return EmbeddingResult(vetores=vetores, modelo=modelo, dim=dim)
+    return EmbeddingResult(
+        vetores=vetores,
+        modelo="nomic-embed-text-local",
+        dim=dim,
+        degradado=True,
+    )
 
 
 def obter_status_embedding() -> Dict[str, Any]:

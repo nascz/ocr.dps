@@ -35,8 +35,9 @@ class GerenciadorDocumentos:
         # Tentar migrar CSV antigo se existir
         self._migrar_csv_se_existir()
         
-        # Garantir que a pasta existe
-        os.makedirs(self.resultados_dir, exist_ok=True)
+        # Garantir que a pasta existe (apenas se caminho não vazio)
+        if self.resultados_dir:
+            os.makedirs(self.resultados_dir, exist_ok=True)
     
     def _migrar_csv_se_existir(self) -> None:
         """Migra histórico CSV antigo para SQLite se existir."""
