@@ -296,7 +296,7 @@ Confiança: 0.0-1.0 (1.0 = 100% seguro)"""
             return ("desconhecido", 0.2)
     
     except Exception as e:
-        print(f"⚠️ Erro na classificação por IA: {e}")
+        print(f"Erro na classificação por IA: {e}")
         return ("desconhecido", 0.2)
 
 
@@ -345,27 +345,27 @@ def obter_macro_categoria(tipo: str) -> str:
 def obter_icone_tipo(tipo_documento: str) -> str:
     """Retorna emoji apropriado para cada tipo."""
     iconos = {
-        "relatório": "📊",
-        "contrato": "📋",
-        "fatura": "💰",
-        "recibo": "🧾",
-        "currículo": "👤",
-        "artigo": "📄",
-        "livro": "📚",
-        "formulário": "✍️",
-        "autorização": "✅",
-        "histórico escolar": "📜",
-        "declaração de matrícula": "🎓",
-        "boletim": "📋",
-        "certificado de conclusão": "🎖️",
-        "diploma": "🏆",
-        "declaração de frequência": "📅",
-        "ata de resultados": "📑",
-        "requerimento acadêmico": "📝",
-        "outros": "📁",
-        "desconhecido": "❓"
+        "relatório": "",
+        "contrato": "",
+        "fatura": "",
+        "recibo": "",
+        "currículo": "",
+        "artigo": "",
+        "livro": "",
+        "formulário": "",
+        "autorização": "",
+        "histórico escolar": "",
+        "declaração de matrícula": "",
+        "boletim": "",
+        "certificado de conclusão": "",
+        "diploma": "",
+        "declaração de frequência": "",
+        "ata de resultados": "",
+        "requerimento acadêmico": "",
+        "outros": "",
+        "desconhecido": ""
     }
-    return iconos.get(tipo_documento.lower(), "📁")
+    return iconos.get(tipo_documento.lower(), "")
 
 
 def formatar_resultado_classificacao(

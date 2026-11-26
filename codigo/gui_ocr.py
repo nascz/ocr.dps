@@ -33,7 +33,7 @@ apply_customtkinter_theme(ctk)
 class OCRguiModerna:
     def __init__(self, root):
         self.root = root
-        self.root.title("🎯 Sistema OCR - Processamento de Documentos")
+        self.root.title("Sistema OCR - Processamento de Documentos")
         # padrão para janelas mais compactas e melhor escalonamento em telas menores
         self.root.geometry("1000x640")
         self.root.minsize(850, 520)
@@ -107,7 +107,7 @@ class OCRguiModerna:
         
         title_label = ctk.CTkLabel(
             left_header,
-            text="📄 SISTEMA OCR",
+            text="SISTEMA OCR",
             font=("Segoe UI", 20, "bold"),
             text_color=PALETA["accent"]
         )
@@ -135,7 +135,7 @@ class OCRguiModerna:
         
         self.update_btn = ctk.CTkButton(
             right_header,
-            text="🔄 Atualizar",
+            text="Atualizar",
             font=("Segoe UI", 9),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
@@ -175,11 +175,11 @@ class OCRguiModerna:
         
         # Botões das abas - APENAS ABAS IMPLEMENTADAS
         tabs_config = [
-            ("🖼️ Processar", "processar"),
-            ("📂 Resultados", "resultados"),
-            ("📋 Histórico", "historico"),
-            ("💬 Chat IA", "chat"),
-            ("📊 Estatísticas", "stats"),
+            ("Processar", "processar"),
+            ("Resultados", "resultados"),
+            ("Histórico", "historico"),
+            ("Chat IA", "chat"),
+            ("Estatísticas", "stats"),
         ]
         
         for label, tab_name in tabs_config:
@@ -290,7 +290,7 @@ class OCRguiModerna:
         # Extrair só o nome da pasta
         img_folder_name = os.path.basename(self.imagens_dir)
 
-        self.label_path_images = ctk.CTkLabel(paths_frame, text=f"📂 {img_folder_name}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
+        self.label_path_images = ctk.CTkLabel(paths_frame, text=f"{img_folder_name}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
         self.label_path_images.pack(side="left", anchor="w")
         ctk.CTkButton(paths_frame, text="Alterar", font=("Segoe UI", 9), fg_color=PALETA["botao_secundario"], hover_color=PALETA["borda_aero"], text_color=PALETA["texto_principal"], border_width=1, border_color=PALETA["borda_aero"], corner_radius=5, command=self.choose_images_folder, height=28, width=100).pack(side="right", padx=4)
 
@@ -298,7 +298,7 @@ class OCRguiModerna:
         paths_frame2.pack(fill="x")
         # Extrair só o nome da pasta
         res_folder_name = os.path.basename(self.resultados_dir)
-        self.label_path_results = ctk.CTkLabel(paths_frame2, text=f"📂 Resultados: {res_folder_name}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
+        self.label_path_results = ctk.CTkLabel(paths_frame2, text=f"Resultados: {res_folder_name}", font=("Segoe UI", 9), text_color=PALETA["texto_secundario"]) 
         self.label_path_results.pack(side="left", anchor="w")
         ctk.CTkButton(paths_frame2, text="Alterar", font=("Segoe UI", 9), fg_color=PALETA["botao_secundario"], hover_color=PALETA["borda_aero"], text_color=PALETA["texto_principal"], border_width=1, border_color=PALETA["borda_aero"], corner_radius=5, command=self.choose_results_folder, height=28, width=100).pack(side="right", padx=4)
         
@@ -321,7 +321,7 @@ class OCRguiModerna:
             # Fallback: criar área de texto compacta
             title_right = ctk.CTkLabel(
                 right_frame, 
-                text="✅ Resultado OCR", 
+                text="Resultado OCR", 
                 font=("Segoe UI", 12, "bold"),
                 text_color=PALETA["accent"]
             )
@@ -353,7 +353,7 @@ class OCRguiModerna:
                 os.makedirs(self.imagens_dir, exist_ok=True)
                 # atualizar label
                 img_folder_name = os.path.basename(self.imagens_dir)
-                self.label_path_images.configure(text=f"📂 Imagens: {img_folder_name}")
+                self.label_path_images.configure(text=f"Imagens: {img_folder_name}")
                 # atualizar selector
                 if hasattr(self, 'selector') and self.selector is not None:
                     try:
@@ -384,7 +384,7 @@ class OCRguiModerna:
                 os.makedirs(self.resultados_dir, exist_ok=True)
                 # atualizar label
                 res_folder_name = os.path.basename(self.resultados_dir)
-                self.label_path_results.configure(text=f"📂 Resultados: {res_folder_name}")
+                self.label_path_results.configure(text=f"Resultados: {res_folder_name}")
                 # atualizar gerenciador (recria o arquivo de histórico no novo local)
                 try:
                     self.gerenciador = GerenciadorDocumentos(self.resultados_dir)
@@ -483,7 +483,7 @@ class OCRguiModerna:
         
         ctk.CTkButton(
             filter_frame,
-            text="🔍 Filtrar",
+            text="Filtrar",
             font=("Segoe UI", 11, "bold"),
             fg_color=PALETA["botao_primario"],
             hover_color=PALETA["botao_hover"],
@@ -496,7 +496,7 @@ class OCRguiModerna:
         
         ctk.CTkButton(
             filter_frame,
-            text="📋 Mostrar Tudo",
+            text="Mostrar Tudo",
             font=("Segoe UI", 11, "bold"),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
@@ -511,7 +511,7 @@ class OCRguiModerna:
 
         ctk.CTkButton(
             filter_frame,
-            text="📄 Gerar Relatório",
+            text="Gerar Relatório",
             font=("Segoe UI", 11, "bold"),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
@@ -602,10 +602,10 @@ class OCRguiModerna:
         try:
             logger.info(f"[GUI] Processando {len(selecionadas)} imagem(ns): {selecionadas}")
             self.texto_resultado.delete("1.0", "end")
-            self.texto_resultado.insert("end", f"⏳ Processando {len(selecionadas)} imagem(ns)...\n\n")
+            self.texto_resultado.insert("end", f"Processando {len(selecionadas)} imagem(ns)...\n\n")
             self.root.update()
             for imagem in sorted(selecionadas):
-                self.texto_resultado.insert("end", f"🔄 {imagem}...\n")
+                self.texto_resultado.insert("end", f"{imagem}...\n")
                 self.root.update()
                 resultado = processar_imagem(imagem, self.imagens_dir)
                 if resultado:
@@ -614,9 +614,9 @@ class OCRguiModerna:
                     with open(caminho_salvar, "w", encoding="utf-8") as f:
                         f.write(resultado)
                     self.gerenciador.adicionar_documento(imagem, "genérico")
-                    self.texto_resultado.insert("end", f"✅ OK\n\n")
+                    self.texto_resultado.insert("end", f"OK\n\n")
                 else:
-                    self.texto_resultado.insert("end", f"❌ FALHA\n\n")
+                    self.texto_resultado.insert("end", f"FALHA\n\n")
             self.mostrar_historico()
             messagebox.showinfo("Sucesso", "Processamento concluído")
         except Exception as e:
@@ -640,7 +640,7 @@ class OCRguiModerna:
             logger.info(f"[GUI] Processando TODAS as {len(imagens)} imagens")
             self.texto_resultado.delete("1.0", "end")
             for img in imagens:
-                self.texto_resultado.insert("end", f"🔄 {img}...\n")
+                self.texto_resultado.insert("end", f"{img}...\n")
                 self.root.update()
                 resultado = processar_imagem(img, self.imagens_dir)
                 if resultado:
@@ -649,11 +649,11 @@ class OCRguiModerna:
                     with open(caminho_salvar, "w", encoding="utf-8") as f:
                         f.write(resultado)
                     self.gerenciador.adicionar_documento(img, "genérico")
-                    self.texto_resultado.insert("end", f"✅ OK\n")
+                    self.texto_resultado.insert("end", f"OK\n")
                 else:
-                    self.texto_resultado.insert("end", f"❌ FALHA\n")
+                    self.texto_resultado.insert("end", f"FALHA\n")
             self.mostrar_historico()
-            messagebox.showinfo("Sucesso", "⚡ Processamento concluído!")
+            messagebox.showinfo("Sucesso", "Processamento concluído!")
         except Exception as e:
             messagebox.showerror("Erro", f"Erro: {str(e)}")
     
@@ -679,7 +679,7 @@ class OCRguiModerna:
         documentos = self.gerenciador.buscar_documentos()
         
         if not documentos:
-            self.texto_historico.insert("end", "📭 Nenhum documento no histórico\n")
+            self.texto_historico.insert("end", "Nenhum documento no histórico\n")
             return
         
         # Cabeçalho
@@ -708,7 +708,7 @@ class OCRguiModerna:
         documentos = self.gerenciador.buscar_documentos(tipo)
         
         if not documentos:
-            self.texto_historico.insert("end", f"❌ Nenhum documento do tipo '{tipo}'\n")
+            self.texto_historico.insert("end", f"Nenhum documento do tipo '{tipo}'\n")
             return
         
         header = f"{'ID':<5} {'Arquivo':<30} {'Tipo':<15} {'Data':<20}\n"
@@ -723,7 +723,7 @@ class OCRguiModerna:
     def verificar_atualizacoes(self):
         """Verifica se há atualizações disponíveis no GitHub"""
         # Desabilita botão durante verificação
-        self.update_btn.configure(state="disabled", text="🔄 Verificando...")
+        self.update_btn.configure(state="disabled", text="Verificando...")
         
         def check_thread():
             try:
@@ -741,7 +741,7 @@ class OCRguiModerna:
     def _mostrar_resultado_update(self, result, checker):
         """Mostra resultado da verificação de atualização"""
         # Reabilita botão
-        self.update_btn.configure(state="normal", text="🔄 Verificar Atualizações")
+        self.update_btn.configure(state="normal", text="Verificar Atualizações")
         
         if result.get('error'):
             messagebox.showwarning(
@@ -754,10 +754,10 @@ class OCRguiModerna:
         if result['available']:
             # Nova versão disponível
             mensagem = (
-                f"🎉 Nova versão disponível!\n\n"
+                f"Nova versão disponível!\n\n"
                 f"Versão atual: {result['current_version']}\n"
                 f"Nova versão: {result['latest_version']}\n\n"
-                f"📝 Novidades:\n{result['release_notes'][:300]}...\n\n"
+                f"Novidades:\n{result['release_notes'][:300]}...\n\n"
                 f"Deseja baixar a atualização agora?"
             )
             
@@ -772,19 +772,19 @@ class OCRguiModerna:
             # Já está atualizado
             messagebox.showinfo(
                 "Sistema Atualizado",
-                f"✅ Você já está usando a versão mais recente!\n\n"
+                f"Você já está usando a versão mais recente!\n\n"
                 f"Versão atual: {result['current_version']}"
             )
     
     def _mostrar_erro_update(self, erro):
         """Mostra erro na verificação"""
-        self.update_btn.configure(state="normal", text="🔄 Verificar Atualizações")
+        self.update_btn.configure(state="normal", text="Verificar Atualizações")
         messagebox.showerror("Erro", f"Erro ao verificar atualizações:\n{erro}")
     
     def _baixar_e_aplicar_update(self, download_url, checker):
         """Baixa e aplica a atualização"""
         # Desabilita botão durante download
-        self.update_btn.configure(state="disabled", text="⏬ Baixando...")
+        self.update_btn.configure(state="disabled", text="Baixando...")
         
         def download_thread():
             try:
@@ -798,7 +798,7 @@ class OCRguiModerna:
                         "Falha ao baixar a atualização. Tente novamente."
                     ))
                     self.root.after(0, lambda: self.update_btn.configure(
-                        state="normal", text="🔄 Verificar Atualizações"
+                        state="normal", text="Verificar Atualizações"
                     ))
             except Exception as e:
                 self.root.after(0, lambda: messagebox.showerror(
@@ -806,17 +806,17 @@ class OCRguiModerna:
                     f"Erro ao baixar atualização:\n{e}"
                 ))
                 self.root.after(0, lambda: self.update_btn.configure(
-                    state="normal", text="🔄 Verificar Atualizações"
+                    state="normal", text="Verificar Atualizações"
                 ))
         
         threading.Thread(target=download_thread, daemon=True).start()
     
     def _confirmar_instalacao(self, caminho_arquivo, checker):
         """Confirma instalação da atualização"""
-        self.update_btn.configure(state="normal", text="🔄 Verificar Atualizações")
+        self.update_btn.configure(state="normal", text="Verificar Atualizações")
         
         mensagem = (
-            f"✅ Download concluído!\n\n"
+            f"Download concluído!\n\n"
             f"Arquivo salvo em:\n{caminho_arquivo}\n\n"
             f"Deseja instalar agora?\n"
             f"(O aplicativo será fechado para aplicar a atualização)"

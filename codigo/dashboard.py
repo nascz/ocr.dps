@@ -36,7 +36,7 @@ class StatsPanel(ctk.CTkFrame):
 
         titulo = ctk.CTkLabel(
             header,
-            text="📊 Estatísticas & Dashboard",
+            text="Estatísticas & Dashboard",
             font=("Segoe UI", 13, "bold"),
             text_color=PALETA["accent"]
         )
@@ -44,7 +44,7 @@ class StatsPanel(ctk.CTkFrame):
 
         btn_refresh = ctk.CTkButton(
             header,
-            text="🔄 Atualizar",
+            text="Atualizar",
             font=("Segoe UI", 10, "bold"),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
@@ -60,7 +60,7 @@ class StatsPanel(ctk.CTkFrame):
 
         btn_relatorio = ctk.CTkButton(
             header,
-            text="📄 Relatório",
+            text="Relatório",
             font=("Segoe UI", 10, "bold"),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
@@ -115,7 +115,7 @@ class StatsPanel(ctk.CTkFrame):
             total = stats.get('total_documentos', 0)
             label_total = ctk.CTkLabel(
                 self.frame_stats,
-                text=f"📁 Total: {total} documentos",
+                text=f"Total: {total} documentos",
                 text_color=PALETA["texto_principal"],
                 font=("Segoe UI", 10)
             )
@@ -145,7 +145,7 @@ class StatsPanel(ctk.CTkFrame):
             tamanho_mb = stats.get('tamanho_total_mb', 0)
             label_size = ctk.CTkLabel(
                 self.frame_stats,
-                text=f"💾 Tamanho: {tamanho_mb:.2f} MB",
+                text=f"Tamanho: {tamanho_mb:.2f} MB",
                 text_color=PALETA["texto_principal"],
                 font=("Segoe UI", 10)
             )
@@ -155,7 +155,7 @@ class StatsPanel(ctk.CTkFrame):
             precisao = stats.get('precisao_media', 0)
             label_prec = ctk.CTkLabel(
                 self.frame_stats,
-                text=f"🎯 Precisão média: {precisao:.1%}",
+                text=f"Precisão média: {precisao:.1%}",
                 text_color=PALETA["sucesso"] if precisao > 0.8 else PALETA["atencao"],
                 font=("Segoe UI", 10)
             )

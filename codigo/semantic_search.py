@@ -30,7 +30,7 @@ def buscar_chunks_relevantes(
     # Gerar embedding da query
     query_embedding = gerar_embedding(query)
     if query_embedding is None:
-        print("⚠️ Não conseguiu gerar embedding da query")
+        print("Não conseguiu gerar embedding da query")
         return []
     
     conn = sqlite3.connect(db_path)
@@ -60,7 +60,7 @@ def buscar_chunks_relevantes(
                 resultados.append((conteudo, score))
         
         except Exception as e:
-            print(f"⚠️ Erro ao processar embedding: {e}")
+            print(f"Erro ao processar embedding: {e}")
     
     conn.close()
     
@@ -99,7 +99,7 @@ def indexar_chunks(db_path: str = ".ocr_documentos.db") -> int:
                 (embedding_bytes, chunk_id)
             )
             indexados += 1
-            print(f"✅ Indexado chunk {chunk_id}")
+            print(f"Indexado chunk {chunk_id}")
     
     conn.commit()
     conn.close()

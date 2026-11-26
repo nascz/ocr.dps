@@ -9,6 +9,7 @@ Utiliza:
 """
 
 import os
+import time
 import cv2
 import numpy as np
 import pytesseract
@@ -22,7 +23,7 @@ logger = logging.getLogger(__name__)
 class ResultadoOCR(NamedTuple):
     """Resultado do processamento OCR com confiança."""
     texto: str
-    confianca_ocr: float
+    confianca_ocr: float = 0.0
     tempos_ms: Dict[str, float] = {}
 
 
@@ -209,7 +210,7 @@ def _ocr_com_confianca(
 
 
 def processar_imagem(
-    caminho_ou_nome: str, imagens_dir: Optional[str] = None
+    caminho_ou_nome: str, imagens_dir: Optional[str] = None, motor: Optional[str] = None
 ) -> Optional[str]:
     """Processa uma imagem e extrai texto usando OCR.
 
@@ -221,6 +222,8 @@ def processar_imagem(
         caminho_ou_nome: Caminho completo ou apenas o nome do arquivo.
         imagens_dir: Diretório das imagens (quando caminho_ou_nome é
             apenas o nome).
+        motor: Motor OCR a utilizar (Tesseract, EasyOCR, PaddleOCR).
+            Se None, usa Tesseract por padrão.
 
     Returns:
         Texto extraído limpo, ou None se não foi possível extrair.
@@ -229,7 +232,7 @@ def processar_imagem(
         A confiança do OCR é armazenada internamente e pode ser
         recuperada via :func:`processar_imagem_completo`.
     """
-    resultado = processar_imagem_completo(caminho_ou_nome, imagens_dir)
+    resultado = processar_imagem_completo(caminho_ou_nome, imagens_dir, motor=motor)
     if resultado is None:
         return None
     return resultado.texto if resultado.texto else None
@@ -384,7 +387,7 @@ def processar_documento(caminho_completo: str, callback_progresso: Optional[Call
             from .pdf_tools import extract_pdf_text
             return extract_pdf_text(caminho_completo, callback_progresso=callback_progresso)
         except Exception as e:
-            print(f"❌ Erro ao processar PDF {caminho_completo}: {e}")
+            print(f"Erro ao processar PDF {caminho_completo}: {e}")
             return None
     else:
         return processar_imagem(caminho_completo)
@@ -447,7 +450,7 @@ Projeto de Estagio em Ciencia da Computacao."""
         return True
 
     except Exception as e:
-        print(f"❌ Erro ao criar imagem teste: {e}")
+        print(f"Erro ao criar imagem teste: {e}")
         return False
 
 
@@ -465,7 +468,7 @@ def listar_imagens(imagens_dir: str) -> List[str]:
                 if os.path.isfile(caminho) and os.path.getsize(caminho) > 0:
                     arquivos.append(arquivo)
     except Exception as e:
-        print(f"❌ Erro ao listar imagens: {e}")
+        print(f"Erro ao listar imagens: {e}")
 
     return sorted(arquivos)
 
@@ -492,7 +495,7 @@ def listar_documentos(pasta_caminho: str) -> Tuple[List[str], List[str]]:
                 pdfs.append(arquivo)
 
     except Exception as e:
-        print(f"❌ Erro ao listar documentos: {e}")
+        print(f"Erro ao listar documentos: {e}")
 
     return sorted(imagens), sorted(pdfs)
 

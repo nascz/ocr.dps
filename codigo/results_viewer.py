@@ -17,10 +17,10 @@ class ResultsViewer(ctk.CTkFrame):
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", pady=(0, 8))
-        ctk.CTkLabel(top, text="📂 Resultados Processados", font=("Segoe UI", 13, "bold"), text_color=PALETA["accent"]).pack(side="left")
+        ctk.CTkLabel(top, text="Resultados Processados", font=("Segoe UI", 13, "bold"), text_color=PALETA["accent"]).pack(side="left")
         ctk.CTkButton(
             top,
-            text="🔄 Atualizar",
+            text="Atualizar",
             font=("Segoe UI", 10),
             command=self.refresh,
             fg_color=PALETA["botao_secundario"],

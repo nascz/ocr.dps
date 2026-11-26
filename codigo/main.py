@@ -30,7 +30,7 @@ def gerar_relatorio_estatisticas(gerenciador):
     print(f"Total de documentos processados: {len(documentos)}")
     
     if len(documentos) == 0:
-        print("❌ Nenhum documento processado ainda.")
+        print("Nenhum documento processado ainda.")
         return
     
     # Estatísticas por tipo
@@ -40,7 +40,7 @@ def gerar_relatorio_estatisticas(gerenciador):
             tipo = doc[2]  # tipo_documento
             tipos[tipo] = tipos.get(tipo, 0) + 1
     
-    print("\n📊 Documentos por tipo:")
+    print("\nDocumentos por tipo:")
     for tipo, quantidade in tipos.items():
         print(f"   {tipo}: {quantidade}")
     
@@ -56,10 +56,10 @@ def gerar_relatorio_estatisticas(gerenciador):
                 pass
     
     if precisoes:
-        print(f"\n🎯 Precisão média: {sum(precisoes)/len(precisoes):.2f}%")
+        print(f"\nPrecisão média: {sum(precisoes)/len(precisoes):.2f}%")
     
     # Últimos processamentos
-    print(f"\n🕒 Último processamento: {documentos[-1][3] if len(documentos) > 0 and len(documentos[-1]) > 3 else 'N/A'}")
+    print(f"\nÚltimo processamento: {documentos[-1][3] if len(documentos) > 0 and len(documentos[-1]) > 3 else 'N/A'}")
 
 
 def menu_avancado(gerenciador):
@@ -84,12 +84,12 @@ def menu_avancado(gerenciador):
             tipo = input("Digite o tipo de documento: ")
             documentos = gerenciador.buscar_documentos(tipo)
             if documentos:
-                print(f"\n📄 Documentos do tipo '{tipo}':")
+                print(f"\nDocumentos do tipo '{tipo}':")
                 for doc in documentos:
                     if len(doc) > 3:
                         print(f"   - {doc[1]} (Processado em: {doc[3]})")
             else:
-                print(f"❌ Nenhum documento do tipo '{tipo}' encontrado.")
+                print(f"Nenhum documento do tipo '{tipo}' encontrado.")
             input("\nPressione Enter para continuar...")
         
         elif opcao == "3":
@@ -97,11 +97,11 @@ def menu_avancado(gerenciador):
             input("\nPressione Enter para continuar...")
         
         elif opcao == "4":
-            print("↩️  Voltando ao menu principal...")
+            print("↩ Voltando ao menu principal...")
             break
         
         else:
-            print("❌ Opção inválida!")
+            print("Opção inválida!")
             input("\nPressione Enter para continuar...")
 
 
@@ -110,7 +110,7 @@ def exportar_para_csv(gerenciador):
     documentos = gerenciador.buscar_documentos()
     
     if len(documentos) == 0:
-        print("❌ Nenhum documento para exportar.")
+        print("Nenhum documento para exportar.")
         return
     
     # Usar a pasta pai do histórico (resultados/)
@@ -123,10 +123,10 @@ def exportar_para_csv(gerenciador):
             writer.writerow(['ID', 'Arquivo', 'Tipo', 'Data Processamento', 'Precisão'])
             for doc in documentos:
                 writer.writerow(doc)
-        print(f"✅ Dados exportados para: {arquivo_export}")
-        print(f"📍 Caminho completo: {os.path.abspath(arquivo_export)}")
+        print(f"Dados exportados para: {arquivo_export}")
+        print(f"Caminho completo: {os.path.abspath(arquivo_export)}")
     except Exception as e:
-        print(f"❌ Erro ao exportar: {e}")
+        print(f"Erro ao exportar: {e}")
         import traceback
         traceback.print_exc()
 
@@ -163,12 +163,12 @@ def main():
         if opcao == "1":
             # Processar imagem específica
             nome_imagem = input("Digite o nome da imagem (ex: documento.jpg): ")
-            print(f"🔍 Procurando em: {imagens_dir}")
-            print(f"📁 Arquivos disponíveis: {listar_imagens(imagens_dir)}")
+            print(f"Procurando em: {imagens_dir}")
+            print(f"Arquivos disponíveis: {listar_imagens(imagens_dir)}")
             resultado = processar_imagem(nome_imagem, imagens_dir)
             
             if resultado:
-                print("\n✅ TEXTO EXTRAÍDO:")
+                print("\nTEXTO EXTRAÍDO:")
                 print("=" * 40)
                 print(resultado)
                 print("=" * 40)
@@ -179,13 +179,13 @@ def main():
                 
                 with open(caminho_salvar, "w", encoding="utf-8") as arquivo:
                     arquivo.write(resultado)
-                print(f"📁 Resultado salvo em: {caminho_salvar}")
+                print(f"Resultado salvo em: {caminho_salvar}")
                 
                 # Registrar no histórico
                 tipo = input("Digite o tipo de documento (ou Enter para pular): ") or "genérico"
                 gerenciador.adicionar_documento(nome_imagem, tipo)
             else:
-                print("❌ Nenhum texto foi extraído. Verifique se a imagem existe e é válida.")
+                print("Nenhum texto foi extraído. Verifique se a imagem existe e é válida.")
         
         elif opcao == "2":
             # Processar todas as imagens
@@ -193,10 +193,10 @@ def main():
             if imagens:
                 tipo = input("Digite o tipo de documento (ou Enter para 'genérico'): ") or "genérico"
                 for imagem in imagens:
-                    print(f"\n🔄 Processando: {imagem}")
+                    print(f"\nProcessando: {imagem}")
                     resultado = processar_imagem(imagem, imagens_dir)
                     if resultado:
-                        print(f"✅ Concluído: {imagem}")
+                        print(f"Concluído: {imagem}")
                         
                         # Salvar resultado
                         nome_salvar = imagem.split('.')[0] + "_texto.txt"
@@ -204,38 +204,38 @@ def main():
                         
                         with open(caminho_salvar, "w", encoding="utf-8") as arquivo:
                             arquivo.write(resultado)
-                        print(f"📁 Resultado salvo em: {caminho_salvar}")
+                        print(f"Resultado salvo em: {caminho_salvar}")
                         
                         # Registrar no histórico
                         gerenciador.adicionar_documento(imagem, tipo)
             else:
-                print("❌ Nenhuma imagem encontrada na pasta 'imagens'")
+                print("Nenhuma imagem encontrada na pasta 'imagens'")
         
         elif opcao == "3":
             # Criar imagem de teste
             criar_imagem_teste()
-            print(f"✅ Imagem de teste criada: {os.path.join(imagens_dir, 'documento_teste.png')}")
+            print(f"Imagem de teste criada: {os.path.join(imagens_dir, 'documento_teste.png')}")
         
         elif opcao == "4":
             # Listar imagens
             imagens = listar_imagens(imagens_dir)
             if imagens:
-                print("\n📸 Imagens disponíveis:")
+                print("\nImagens disponíveis:")
                 for img in imagens:
                     print(f"  - {img}")
             else:
-                print("❌ Nenhuma imagem na pasta 'imagens'")
+                print("Nenhuma imagem na pasta 'imagens'")
         
         elif opcao == "6":
             # Menu avançado
             menu_avancado(gerenciador)
         
         elif opcao == "5":
-            print("👋 Saindo do sistema...")
+            print("Saindo do sistema...")
             break
         
         else:
-            print("❌ Opção inválida!")
+            print("Opção inválida!")
         
         input("\nPressione Enter para continuar...")
 

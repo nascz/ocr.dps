@@ -44,9 +44,9 @@ class GerenciadorDocumentos:
             try:
                 migrados, erros = self.db.migrar_csv_para_sqlite(self.arquivo_historico)
                 if migrados > 0:
-                    print(f"✅ Migração CSV: {migrados} documentos importados para SQLite")
+                    print(f"Migração CSV: {migrados} documentos importados para SQLite")
             except Exception as e:
-                print(f"⚠️ Erro na migração CSV: {e}")
+                print(f"Erro na migração CSV: {e}")
     
     def adicionar_documento(
         self,
@@ -132,7 +132,7 @@ class GerenciadorDocumentos:
                     from .rag import indexar_documento
                     indexar_documento(doc_id)
                 except Exception as ex_rag:
-                    print(f"⚠️ Erro ao indexar no RAG: {ex_rag}")
+                    print(f"Erro ao indexar no RAG: {ex_rag}")
             
             # Registrar métrica operacional da classificação
             try:
@@ -163,7 +163,7 @@ class GerenciadorDocumentos:
             
             return (tipo_documento, confianca)
         except (IOError, OSError) as e:
-            print(f"❌ Erro ao salvar histórico: {e}")
+            print(f"Erro ao salvar histórico: {e}")
             return (tipo_documento, 0.0)
     
     def buscar_documentos(self, tipo: Optional[str] = None) -> List[Tuple]:
@@ -186,7 +186,7 @@ class GerenciadorDocumentos:
                 ))
             return resultado
         except (IOError, OSError) as e:
-            print(f"❌ Erro ao ler histórico: {e}")
+            print(f"Erro ao ler histórico: {e}")
             return []
     
     def obter_estatisticas(self) -> Dict:
@@ -198,7 +198,7 @@ def exportar_para_csv(gerenciador: 'GerenciadorDocumentos', dest_dir: Optional[s
     """Exporta dados do gerenciador para CSV."""
     documentos = gerenciador.buscar_documentos()
     if len(documentos) == 0:
-        print("❌ Nenhum documento para exportar.")
+        print("Nenhum documento para exportar.")
         return None
     
     if dest_dir:
@@ -216,15 +216,15 @@ def exportar_para_csv(gerenciador: 'GerenciadorDocumentos', dest_dir: Optional[s
             for doc in documentos:
                 writer.writerow(doc)
         
-        print(f"✅ Exportado para: {arquivo_export}")
+        print(f"Exportado para: {arquivo_export}")
         return arquivo_export
     except (IOError, OSError) as e:
-        print(f"❌ Erro ao exportar: {e}")
+        print(f"Erro ao exportar: {e}")
         return None
-        print(f"✅ Dados exportados para: {arquivo_export}")
+        print(f"Dados exportados para: {arquivo_export}")
         return arquivo_export
     except Exception as e:
-        print(f"❌ Erro ao exportar: {e}")
+        print(f"Erro ao exportar: {e}")
         return None
 
 

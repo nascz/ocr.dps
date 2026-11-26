@@ -37,7 +37,7 @@ class ChatPanel(ctk.CTkFrame):
         # Título
         titulo = ctk.CTkLabel(
             self,
-            text="💬 Chat com IA",
+            text="Chat com IA",
             font=("Segoe UI", 12, "bold"),
             text_color=PALETA["accent"]
         )
@@ -82,7 +82,7 @@ class ChatPanel(ctk.CTkFrame):
         # Botão enviar (ação principal)
         self.btn_enviar = ctk.CTkButton(
             frame_input,
-            text="📤 Enviar",
+            text="Enviar",
             font=("Segoe UI", 10, "bold"),
             fg_color=PALETA["botao_primario"],
             hover_color=PALETA["botao_hover"],
@@ -99,7 +99,7 @@ class ChatPanel(ctk.CTkFrame):
         
         ctk.CTkButton(
             frame_botoes,
-            text="🗑️ Limpar",
+            text="Limpar",
             font=("Segoe UI", 9),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
@@ -113,7 +113,7 @@ class ChatPanel(ctk.CTkFrame):
         
         ctk.CTkButton(
             frame_botoes,
-            text="💾 Exportar",
+            text="Exportar",
             font=("Segoe UI", 9),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
@@ -140,10 +140,10 @@ class ChatPanel(ctk.CTkFrame):
             conteudo = msg.get("content", "")
             
             if role == "user":
-                self.texto_historico.insert("end", "👤 Você: ", "user")
+                self.texto_historico.insert("end", "Você: ", "user")
                 self.texto_historico.insert("end", f"{conteudo}\n\n")
             elif role == "assistant":
-                self.texto_historico.insert("end", "🤖 IA: ", "assistant")
+                self.texto_historico.insert("end", "IA: ", "assistant")
                 self.texto_historico.insert("end", f"{conteudo}\n\n")
         
         self.texto_historico.config(state="disabled")
@@ -163,7 +163,7 @@ class ChatPanel(ctk.CTkFrame):
         
         # Adicionar mensagem do usuário
         self.texto_historico.config(state="normal")
-        self.texto_historico.insert("end", "👤 Você: ", "user")
+        self.texto_historico.insert("end", "Você: ", "user")
         self.texto_historico.insert("end", f"{mensagem}\n\n")
         self.texto_historico.config(state="disabled")
         self.texto_historico.see("end")
@@ -206,38 +206,18 @@ class ChatPanel(ctk.CTkFrame):
 
             if resp_rag and resp_rag.fontes and resp_rag.texto:
                 self.texto_historico.config(state="normal")
-                self.texto_historico.insert("end", f"🤖 IA ({resp_rag.provedor} | RAG): ", "assistant")
+                self.texto_historico.insert("end", f"IA ({resp_rag.provedor} | RAG): ", "assistant")
                 self.texto_historico.insert("end", f"{resp_rag.texto}\n\n")
                 self.texto_historico.config(state="disabled")
                 self.texto_historico.see("end")
                 self.conversa.adicionar_mensagem(resp_rag.texto, role="assistant")
                 return
 
-            # 2. Fallback para perguntas genéricas ("quais docs tem?", "olá"):
-            #    injeta resumo real dos documentos indexados no SQLite
-            resumo_docs = ""
-            try:
-                from .database import Database
-                db = Database()
-                docs = db.listar_documentos(limite=20)
-                stats = db.obter_estatisticas()
-                total_docs = stats.get("total_documentos", len(docs))
-                if docs:
-                    lista = "\n".join(
-                        f"- {d.get('nome_arquivo')} (tipo: {d.get('tipo')}, categoria: {d.get('categoria_padrao')})"
-                        for d in docs[:15]
-                    )
-                    resumo_docs = (
-                        f"\nO sistema possui atualmente {total_docs} documento(s) processado(s) no banco SQLite. "
-                        f"Exemplos recentes:\n{lista}"
-                    )
-            except Exception:
-                pass
-
+            # 2. Caso a busca semântica não retorne trechos para a pergunta
             system_msg = (
-                "Você é o assistente integrado do Sistema OCR de Documentos (UNEMAT). "
-                "Você TEM acesso aos documentos processados via busca semântica (RAG) no banco local."
-                f"{resumo_docs}"
+                "Você é o assistente do Sistema OCR de Documentos. "
+                "Não invente conteúdo de documentos. Se o usuário perguntar sobre um arquivo específico "
+                "que não retornou trechos na busca, peça para informar o nome do arquivo ou palavras-chave do texto."
             )
 
             messages = [
@@ -259,25 +239,25 @@ class ChatPanel(ctk.CTkFrame):
             if resposta:
                 self.texto_historico.config(state="normal")
                 if r and r.status == "bloqueado_privacidade":
-                    self.texto_historico.insert("end", "🛡️ MODO PRIVADO: ", "user")
+                    self.texto_historico.insert("end", "MODO PRIVADO: ", "user")
                     self.texto_historico.insert("end", f"{resposta}\n\n")
                 elif r and r.status == "ok":
-                    self.texto_historico.insert("end", f"🤖 IA ({r.provedor}): ", "assistant")
+                    self.texto_historico.insert("end", f"IA ({r.provedor}): ", "assistant")
                     self.texto_historico.insert("end", f"{resposta}\n\n")
                     self.conversa.adicionar_mensagem(resposta, role="assistant")
                 else:
-                    self.texto_historico.insert("end", "⚠️ Atenção: ", "user")
+                    self.texto_historico.insert("end", "Atenção: ", "user")
                     self.texto_historico.insert("end", f"{resposta}\n\n")
                 self.texto_historico.config(state="disabled")
                 self.texto_historico.see("end")
             else:
                 self.texto_historico.config(state="normal")
-                self.texto_historico.insert("end", "⚠️ IA indisponível\n\n")
+                self.texto_historico.insert("end", "IA indisponível\n\n")
                 self.texto_historico.config(state="disabled")
         
         except Exception as e:
             self.texto_historico.config(state="normal")
-            self.texto_historico.insert("end", f"❌ Erro: {str(e)[:100]}\n\n")
+            self.texto_historico.insert("end", f"Erro: {str(e)[:100]}\n\n")
             self.texto_historico.config(state="disabled")
         
         finally:

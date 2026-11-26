@@ -611,7 +611,7 @@ def completar(
     if privado_ativo or (sensivel and not permitir_nuvem):
         # Bloqueio de privacidade
         msg_bloqueio = (
-            "🔒 [MODO PRIVADO ATIVO]: Documento ou pergunta contém dados sensíveis. "
+            "[MODO PRIVADO ATIVO]: Documento ou pergunta contém dados sensíveis. "
             "O envio para nuvem está bloqueado e nenhum motor local (Ollama ou Vulkan localhost:8080) respondeu. "
             "Inicie o Ollama local (`ollama serve`) ou execute llama-server com Vulkan."
         )
@@ -641,7 +641,7 @@ def completar(
         )
 
     # Falha geral (nenhum disponível / todas as chaves falharam)
-    msg_falha = "⚠️ Nenhum motor de IA disponível no momento (motores locais offline e provedores de nuvem indisponíveis)."
+    msg_falha = "Nenhum motor de IA disponível no momento (motores locais offline e provedores de nuvem indisponíveis)."
     _registrar_metrica(
         etapa=etapa,
         provedor="nenhum",

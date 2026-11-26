@@ -200,6 +200,93 @@ def indexar_pendentes(
     }
 
 
+def _buscar_lexical_e_arquivo(
+    consulta: str,
+    k: int = 5,
+    filtros: Optional[Dict[str, Any]] = None,
+    db_path: Optional[str] = None
+) -> List[Trecho]:
+    """Busca complementar por nome de arquivo e palavras-chave no SQLite."""
+    import re
+    import unicodedata
+
+    def _norm(s: str) -> str:
+        nfkd = unicodedata.normalize("NFKD", s or "")
+        return "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+
+    consulta_norm = _norm(consulta)
+    stopwords = {
+        "que", "qual", "quais", "como", "onde", "quem", "sobre", "para", "com",
+        "uma", "uns", "umas", "dos", "das", "nos", "nas", "por", "nao", "sim",
+        "esta", "este", "isso", "isto", "esse", "essa", "voce", "meu", "minha",
+        "documento", "documentos", "arquivo", "arquivos", "texto", "escrito",
+        "diz", "fala", "tem", "pode", "dizer", "sabe", "conteudo", "mostrar",
+    }
+    termos = [
+        t for t in re.findall(r"[a-z0-9_.\-]{3,}", consulta_norm)
+        if t not in stopwords
+    ]
+    if not termos:
+        return []
+
+    db = Database(db_path)
+    conn = sqlite3.connect(db.db_path)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+
+    # 1. Tentar match direto no nome do arquivo
+    cursor.execute('''
+        SELECT c.id as chunk_id, c.conteudo, c.ordem, c.pagina,
+               t.documento_id, d.nome_arquivo, d.tipo, d.categoria_padrao
+        FROM chunks c
+        JOIN textos_extraidos t ON c.texto_id = t.id
+        JOIN documentos d ON t.documento_id = d.id
+        ORDER BY c.id DESC
+    ''')
+    rows = cursor.fetchall()
+    conn.close()
+
+    candidatos: List[Trecho] = []
+    for r in rows:
+        tipo_doc = r["tipo"] or "genérico"
+        cat_doc = r["categoria_padrao"] or "Administrativo / Geral"
+        if filtros:
+            if filtros.get("tipo") and filtros["tipo"].lower() != "todos":
+                if tipo_doc.lower() != filtros["tipo"].lower():
+                    continue
+            if filtros.get("categoria") and filtros["categoria"].lower() != "todas":
+                if cat_doc.lower() != filtros["categoria"].lower():
+                    continue
+            if filtros.get("doc_id") and r["documento_id"] != filtros["doc_id"]:
+                continue
+
+        nome_norm = _norm(r["nome_arquivo"] or "")
+        conteudo_norm = _norm(r["conteudo"] or "")
+
+        score_lex = 0.0
+        for t in termos:
+            if t in nome_norm:
+                score_lex += 1.5
+            if t in conteudo_norm:
+                score_lex += 0.4
+
+        if score_lex > 0:
+            candidatos.append(Trecho(
+                chunk_id=r["chunk_id"],
+                doc_id=r["documento_id"],
+                nome_arquivo=r["nome_arquivo"],
+                pagina=r["pagina"],
+                conteudo=r["conteudo"],
+                score=min(0.99, score_lex / max(len(termos), 1)),
+                tipo=tipo_doc,
+                categoria=cat_doc,
+                ordem=r["ordem"]
+            ))
+
+    candidatos.sort(key=lambda t: (t.score, -t.ordem), reverse=True)
+    return candidatos[:k]
+
+
 def buscar(
     consulta: str,
     k: int = 5,
@@ -207,91 +294,100 @@ def buscar(
     db_path: Optional[str] = None
 ) -> List[Trecho]:
     """
-    Busca semântica vetorial no FAISS/VectorStore com enriquecimento de metadados
-    e filtragem por tipo ou categoria.
+    Busca híbrida (semântica vetorial no FAISS/VectorStore + correspondência lexical/arquivo)
+    com enriquecimento de metadados e filtragem por tipo ou categoria.
     """
     if not consulta or not consulta.strip():
         return []
 
     t0 = time.perf_counter()
-    # 1. Obter embedding da query
+    trechos_vetoriais: List[Trecho] = []
+    modelo_usado = "lexical"
+
+    # 1. Busca semântica vetorial
     lote_q = embed_textos([consulta.strip()])
-    vetor_q = lote_q.vetores[0]
+    if lote_q and lote_q.vetores:
+        modelo_usado = lote_q.modelo
+        vetor_q = lote_q.vetores[0]
+        vs = obter_vectorstore(lote_q.modelo, lote_q.dim, db_path=db_path)
+        if vs.total() == 0:
+            try:
+                vs.reconstruir_do_banco()
+            except Exception:
+                pass
 
-    vs = obter_vectorstore(lote_q.modelo, lote_q.dim, db_path=db_path)
+        mult_k = 3 if filtros else 1
+        limite_busca = min(max(k * mult_k, 10), max(vs.total(), 1))
+        pares_id_score = vs.buscar(vetor_q, k=limite_busca) if vs.total() > 0 else []
 
-    # Pedir mais vizinhos se houver filtros posteriores
-    mult_k = 3 if filtros else 1
-    limite_busca = min(max(k * mult_k, 10), max(vs.total(), 1))
-    pares_id_score = vs.buscar(vetor_q, k=limite_busca)
+        default_min = 0.05 if getattr(lote_q, "degradado", False) else 0.15
+        score_minimo = float(obter_config_valor("rag_score_minimo", default_min))
+        chunk_ids = [cid for cid, score in pares_id_score if score >= score_minimo]
 
-    if not pares_id_score:
-        return []
+        if chunk_ids:
+            score_por_id = dict(pares_id_score)
+            db = Database(db_path)
+            conn = sqlite3.connect(db.db_path)
+            conn.row_factory = sqlite3.Row
+            cursor = conn.cursor()
 
-    default_min = 0.05 if getattr(lote_q, "degradado", False) else 0.15
-    score_minimo = float(obter_config_valor("rag_score_minimo", default_min))
+            placeholders = ",".join("?" for _ in chunk_ids)
+            cursor.execute(f'''
+                SELECT c.id as chunk_id, c.conteudo, c.ordem, c.pagina,
+                       t.documento_id, d.nome_arquivo, d.tipo, d.categoria_padrao
+                FROM chunks c
+                JOIN textos_extraidos t ON c.texto_id = t.id
+                JOIN documentos d ON t.documento_id = d.id
+                WHERE c.id IN ({placeholders})
+            ''', chunk_ids)
+            rows = cursor.fetchall()
+            conn.close()
 
-    chunk_ids = [cid for cid, score in pares_id_score if score >= score_minimo]
-    if not chunk_ids:
-        return []
+            for r in rows:
+                cid = r["chunk_id"]
+                tipo_doc = r["tipo"] or "genérico"
+                cat_doc = r["categoria_padrao"] or "Administrativo / Geral"
 
-    score_por_id = dict(pares_id_score)
+                if filtros:
+                    if "tipo" in filtros and filtros["tipo"] and filtros["tipo"].lower() != "todos":
+                        if tipo_doc.lower() != filtros["tipo"].lower():
+                            continue
+                    if "categoria" in filtros and filtros["categoria"] and filtros["categoria"].lower() != "todas":
+                        if cat_doc.lower() != filtros["categoria"].lower():
+                            continue
+                    if "doc_id" in filtros and filtros["doc_id"]:
+                        if r["documento_id"] != filtros["doc_id"]:
+                            continue
 
-    db = Database(db_path)
-    conn = sqlite3.connect(db.db_path)
-    conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
+                trechos_vetoriais.append(Trecho(
+                    chunk_id=cid,
+                    doc_id=r["documento_id"],
+                    nome_arquivo=r["nome_arquivo"],
+                    pagina=r["pagina"],
+                    conteudo=r["conteudo"],
+                    score=score_por_id.get(cid, 0.0),
+                    tipo=tipo_doc,
+                    categoria=cat_doc,
+                    ordem=r["ordem"]
+                ))
 
-    placeholders = ",".join("?" for _ in chunk_ids)
-    cursor.execute(f'''
-        SELECT c.id as chunk_id, c.conteudo, c.ordem, c.pagina,
-               t.documento_id, d.nome_arquivo, d.tipo, d.categoria_padrao
-        FROM chunks c
-        JOIN textos_extraidos t ON c.texto_id = t.id
-        JOIN documentos d ON t.documento_id = d.id
-        WHERE c.id IN ({placeholders})
-    ''', chunk_ids)
-    rows = cursor.fetchall()
-    conn.close()
+    # 2. Busca lexical / por nome de arquivo (garante encontrar conteúdo mesmo entre modelos distintos)
+    trechos_lex = _buscar_lexical_e_arquivo(consulta, k=k, filtros=filtros, db_path=db_path)
 
-    trechos: List[Trecho] = []
-    for r in rows:
-        cid = r["chunk_id"]
-        tipo_doc = r["tipo"] or "genérico"
-        cat_doc = r["categoria_padrao"] or "Administrativo / Geral"
+    # 3. Combinar sem duplicar chunk_id, priorizando maior score
+    combinados: Dict[int, Trecho] = {}
+    for t in trechos_lex + trechos_vetoriais:
+        atual = combinados.get(t.chunk_id)
+        if atual is None or t.score > atual.score:
+            combinados[t.chunk_id] = t
 
-        # Aplicar filtros opcionais
-        if filtros:
-            if "tipo" in filtros and filtros["tipo"] and filtros["tipo"].lower() != "todos":
-                if tipo_doc.lower() != filtros["tipo"].lower():
-                    continue
-            if "categoria" in filtros and filtros["categoria"] and filtros["categoria"].lower() != "todas":
-                if cat_doc.lower() != filtros["categoria"].lower():
-                    continue
-            if "doc_id" in filtros and filtros["doc_id"]:
-                if r["documento_id"] != filtros["doc_id"]:
-                    continue
-
-        trechos.append(Trecho(
-            chunk_id=cid,
-            doc_id=r["documento_id"],
-            nome_arquivo=r["nome_arquivo"],
-            pagina=r["pagina"],
-            conteudo=r["conteudo"],
-            score=score_por_id.get(cid, 0.0),
-            tipo=tipo_doc,
-            categoria=cat_doc,
-            ordem=r["ordem"]
-        ))
-
-    # Ordenar por score decrescente e limitar a k
-    trechos.sort(key=lambda t: t.score, reverse=True)
+    trechos = sorted(combinados.values(), key=lambda t: t.score, reverse=True)
     resultados = trechos[:k]
 
     lat_busca = (time.perf_counter() - t0) * 1000.0
     registrar_seguro(
         etapa="rag_busca",
-        provedor=lote_q.modelo,
+        provedor=modelo_usado,
         latencia_ms=lat_busca,
         tokens_in=len(consulta.split()),
         status="ok",
@@ -383,7 +479,7 @@ def responder(
     if not texto_resposta:
         trechos_resumo = "\n\n".join([f"• [{f.nome_arquivo}, p.{f.pagina or 1}]: {f.conteudo[:180]}..." for f in fontes])
         texto_resposta = (
-            "⚠️ O modelo de linguagem não está disponível no momento para sintetizar a resposta.\n"
+            "O modelo de linguagem não está disponível no momento para sintetizar a resposta.\n"
             f"Resultados encontrados na busca documental:\n\n{trechos_resumo}"
         )
         provedor = "busca_direta"

@@ -177,37 +177,37 @@ def check_updates_simple() -> bool:
 
 def main():
     """Teste do sistema de atualização"""
-    print(f"🔍 Verificando atualizações...")
-    print(f"📦 Versão atual: {__version__}")
+    print(f"Verificando atualizações...")
+    print(f"Versão atual: {__version__}")
     print()
     
     checker = UpdateChecker()
     result = checker.check_for_updates()
     
     if result['error']:
-        print(f"❌ Erro: {result['error']}")
+        print(f"Erro: {result['error']}")
         return
     
-    print(f"🌐 Última versão: {result['latest_version']}")
+    print(f"Última versão: {result['latest_version']}")
     print()
     
     if result['available']:
-        print("✅ Nova atualização disponível!")
-        print(f"📝 Notas da versão:\n{result['release_notes'][:200]}...")
+        print("Nova atualização disponível!")
+        print(f"Notas da versão:\n{result['release_notes'][:200]}...")
         print()
-        print(f"🔗 Download: {result['download_url']}")
+        print(f"Download: {result['download_url']}")
         
         # Pergunta se quer baixar
         resposta = input("\nBaixar atualização agora? (s/n): ").lower()
         if resposta == 's':
             file_path = checker.download_update(result['download_url'])
             if file_path:
-                print(f"✅ Download concluído: {file_path}")
+                print(f"Download concluído: {file_path}")
                 aplicar = input("Aplicar atualização agora? (s/n): ").lower()
                 if aplicar == 's':
                     checker.apply_update(file_path)
     else:
-        print("✅ Você já está na versão mais recente!")
+        print("Você já está na versão mais recente!")
 
 
 if __name__ == "__main__":
