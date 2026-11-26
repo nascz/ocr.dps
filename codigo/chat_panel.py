@@ -183,22 +183,71 @@ class ChatPanel(ctk.CTkFrame):
         thread.start()
     
     def _processar_resposta(self) -> None:
-        """Processa resposta da IA com contexto dos documentos."""
+        """Processa resposta da IA consultando o RAG vetorial e o banco de documentos."""
         try:
-            # Recuperar histórico recente da conversa para contexto multi-turn
             historico = self.conversa.obter_historico(ultimas_n=10)
-            
-            # Montar lista de mensagens
-            messages = []
-            for msg in historico:
-                messages.append({
-                    "role": msg.get("role", "user"),
-                    "content": msg.get("content", "")
-                })
+            ultima_pergunta = ""
+            for msg in reversed(historico):
+                if msg.get("role") == "user":
+                    ultima_pergunta = msg.get("content", "").strip()
+                    break
 
-            # Usar roteador de LLM (respeita local-first, modo_privado e métricas)
+            # 1. Tentar responder via RAG (busca semântica nos 6.800+ chunks/embeddings)
+            resp_rag = None
+            try:
+                from .rag import responder
+                resp_rag = responder(
+                    pergunta=ultima_pergunta,
+                    historico=historico[:-1] if len(historico) > 1 else [],
+                    k=4,
+                )
+            except Exception:
+                resp_rag = None
+
+            if resp_rag and resp_rag.fontes and resp_rag.texto:
+                self.texto_historico.config(state="normal")
+                self.texto_historico.insert("end", f"🤖 IA ({resp_rag.provedor} | RAG): ", "assistant")
+                self.texto_historico.insert("end", f"{resp_rag.texto}\n\n")
+                self.texto_historico.config(state="disabled")
+                self.texto_historico.see("end")
+                self.conversa.adicionar_mensagem(resp_rag.texto, role="assistant")
+                return
+
+            # 2. Fallback para perguntas genéricas ("quais docs tem?", "olá"):
+            #    injeta resumo real dos documentos indexados no SQLite
+            resumo_docs = ""
+            try:
+                from .database import Database
+                db = Database()
+                docs = db.listar_documentos(limite=20)
+                stats = db.obter_estatisticas()
+                total_docs = stats.get("total_documentos", len(docs))
+                if docs:
+                    lista = "\n".join(
+                        f"- {d.get('nome_arquivo')} (tipo: {d.get('tipo')}, categoria: {d.get('categoria_padrao')})"
+                        for d in docs[:15]
+                    )
+                    resumo_docs = (
+                        f"\nO sistema possui atualmente {total_docs} documento(s) processado(s) no banco SQLite. "
+                        f"Exemplos recentes:\n{lista}"
+                    )
+            except Exception:
+                pass
+
+            system_msg = (
+                "Você é o assistente integrado do Sistema OCR de Documentos (UNEMAT). "
+                "Você TEM acesso aos documentos processados via busca semântica (RAG) no banco local."
+                f"{resumo_docs}"
+            )
+
+            messages = [
+                {"role": msg.get("role", "user"), "content": msg.get("content", "")}
+                for msg in historico
+            ]
+
             r = completar(
                 messages=messages,
+                system=system_msg,
                 sensivel=True,
                 etapa="chat",
                 doc_id=None,
@@ -215,7 +264,6 @@ class ChatPanel(ctk.CTkFrame):
                 elif r and r.status == "ok":
                     self.texto_historico.insert("end", f"🤖 IA ({r.provedor}): ", "assistant")
                     self.texto_historico.insert("end", f"{resposta}\n\n")
-                    # Salvar apenas respostas válidas na memória
                     self.conversa.adicionar_mensagem(resposta, role="assistant")
                 else:
                     self.texto_historico.insert("end", "⚠️ Atenção: ", "user")

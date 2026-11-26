@@ -1,0 +1,409 @@
+"""
+Módulo Central de RAG (Retrieval-Augmented Generation).
+
+Responsável por:
+1. Indexação de documentos: chunking -> geração de embeddings -> banco SQLite + índice vetorial FAISS/NumPy.
+2. Busca semântica vetorial com metadados e filtros por tipo/categoria.
+3. Geração de resposta fundamentada com citações de fonte [arquivo, p.N] e histórico.
+"""
+
+from dataclasses import dataclass, field
+import logging
+import os
+import sqlite3
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import numpy as np
+
+from .chunker import Chunk, dividir
+from .database import Database
+from .embeddings import embed_textos, obter_status_embedding
+from .rag_llm import chamar_llm, registrar_seguro, obter_config_valor
+from .vectorstore import VectorStore
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Trecho:
+    chunk_id: int
+    doc_id: int
+    nome_arquivo: str
+    pagina: Optional[int]
+    conteudo: str
+    score: float
+    tipo: str = "genérico"
+    categoria: str = "Administrativo / Geral"
+    ordem: int = 0
+
+
+@dataclass
+class RespostaRAG:
+    texto: str
+    fontes: List[Trecho] = field(default_factory=list)
+    provedor: str = "nenhum"
+    modelo: str = ""
+    latencia_ms: float = 0.0
+    tokens_in: int = 0
+    tokens_out: int = 0
+    degradado: bool = False
+
+
+_VECTORSTORES_CACHE: Dict[str, VectorStore] = {}
+
+
+def obter_vectorstore(modelo_nome: str, dim: int, db_path: Optional[str] = None) -> VectorStore:
+    """Retorna instância em cache do VectorStore para o modelo e dimensão."""
+    chave = f"{modelo_nome}_{dim}_{db_path}"
+    if chave not in _VECTORSTORES_CACHE:
+        _VECTORSTORES_CACHE[chave] = VectorStore(
+            modelo_embedding=modelo_nome,
+            dim=dim,
+            db_path=db_path
+        )
+    return _VECTORSTORES_CACHE[chave]
+
+
+def indexar_documento(doc_id: int, db_path: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Executa pipeline de indexação para um documento:
+    1. Lê texto_extraido do banco
+    2. Divide em chunks semânticos com overlap e páginas
+    3. Gera embeddings em lote
+    4. Salva chunks no banco SQLite e atualiza o índice vetorial
+    """
+    t0 = time.perf_counter()
+    db = Database(db_path)
+    doc = db.obter_documento(doc_id)
+    if not doc or not doc.get("texto"):
+        return {"doc_id": doc_id, "chunks_criados": 0, "status": "sem_texto"}
+
+    texto = doc["texto"]
+    nome_arquivo = doc.get("nome_arquivo", f"doc_{doc_id}")
+
+    # Parâmetros de chunking configuráveis
+    tamanho_chunk = int(obter_config_valor("chunk_tamanho", 400))
+    overlap_chunk = float(obter_config_valor("chunk_overlap", 0.15))
+
+    chunks = dividir(texto, tamanho=tamanho_chunk, overlap=overlap_chunk)
+    if not chunks:
+        return {"doc_id": doc_id, "chunks_criados": 0, "status": "texto_vazio"}
+
+    # Remover chunks anteriores deste documento no banco e no índice
+    db.remover_chunks_documento(doc_id)
+
+    # Obter texto_id
+    conn = sqlite3.connect(db.db_path)
+    cursor = conn.cursor()
+    cursor.execute("SELECT id FROM textos_extraidos WHERE documento_id = ?", (doc_id,))
+    row_t = cursor.fetchone()
+    conn.close()
+    if not row_t:
+        return {"doc_id": doc_id, "chunks_criados": 0, "status": "texto_id_nao_encontrado"}
+    texto_id = row_t[0]
+
+    # Gerar embeddings em lote
+    textos_chunks = [c.texto for c in chunks]
+    lote = embed_textos(textos_chunks)
+
+    # Preparar dados para o banco
+    chunks_dados = []
+    for i, c in enumerate(chunks):
+        vetor_i = lote.vetores[i]
+        chunks_dados.append({
+            "conteudo": c.texto,
+            "ordem": c.ordem,
+            "inicio_char": c.inicio_char,
+            "fim_char": c.fim_char,
+            "embedding": vetor_i,
+            "modelo_embedding": lote.modelo,
+            "dim": lote.dim,
+            "pagina": c.pagina
+        })
+
+    # Inserir no SQLite
+    ids_chunks = db.salvar_chunks(texto_id, chunks_dados)
+
+    # Atualizar VectorStore
+    vs = obter_vectorstore(lote.modelo, lote.dim, db_path=db.db_path)
+    vs.adicionar(ids_chunks, lote.vetores)
+    vs.salvar()
+
+    tempo_total = (time.perf_counter() - t0) * 1000.0
+    registrar_seguro(
+        etapa="rag_indexar_doc",
+        provedor=lote.modelo,
+        doc_id=doc_id,
+        latencia_ms=tempo_total,
+        tokens_in=len(chunks),
+        status="ok"
+    )
+
+    logger.info(f"Documento {doc_id} ('{nome_arquivo}') indexado: {len(chunks)} chunks em {tempo_total:.1f}ms.")
+    return {
+        "doc_id": doc_id,
+        "nome_arquivo": nome_arquivo,
+        "chunks_criados": len(chunks),
+        "modelo": lote.modelo,
+        "latencia_ms": tempo_total,
+        "status": "ok"
+    }
+
+
+def indexar_pendentes(
+    callback_progresso: Optional[Callable[[int, int, str], None]] = None,
+    db_path: Optional[str] = None
+) -> Dict[str, Any]:
+    """
+    Identifica documentos no banco que não possuem chunks indexados (ou estão desatualizados)
+    e executa indexação completa com progresso.
+    """
+    db = Database(db_path)
+    conn = sqlite3.connect(db.db_path)
+    cursor = conn.cursor()
+
+    # Documentos que possuem texto extraído mas não possuem nenhum registro em chunks
+    cursor.execute('''
+        SELECT d.id, d.nome_arquivo
+        FROM documentos d
+        JOIN textos_extraidos t ON d.id = t.documento_id
+        WHERE t.id NOT IN (SELECT DISTINCT texto_id FROM chunks)
+        ORDER BY d.id ASC
+    ''')
+    pendentes = cursor.fetchall()
+    conn.close()
+
+    total = len(pendentes)
+    sucessos = 0
+    total_chunks = 0
+
+    for i, (doc_id, nome_arq) in enumerate(pendentes, start=1):
+        if callback_progresso:
+            try:
+                callback_progresso(i, total, f"Indexando '{nome_arq}' ({i}/{total})...")
+            except Exception:
+                pass
+
+        try:
+            res = indexar_documento(doc_id, db_path=db_path)
+            if res.get("status") == "ok":
+                sucessos += 1
+                total_chunks += res.get("chunks_criados", 0)
+        except Exception as e:
+            logger.warning(f"Erro ao indexar doc {doc_id} ({nome_arq}): {e}")
+
+    return {
+        "total_pendentes": total,
+        "indexados": sucessos,
+        "total_chunks": total_chunks
+    }
+
+
+def buscar(
+    consulta: str,
+    k: int = 5,
+    filtros: Optional[Dict[str, Any]] = None,
+    db_path: Optional[str] = None
+) -> List[Trecho]:
+    """
+    Busca semântica vetorial no FAISS/VectorStore com enriquecimento de metadados
+    e filtragem por tipo ou categoria.
+    """
+    if not consulta or not consulta.strip():
+        return []
+
+    t0 = time.perf_counter()
+    # 1. Obter embedding da query
+    lote_q = embed_textos([consulta.strip()])
+    vetor_q = lote_q.vetores[0]
+
+    vs = obter_vectorstore(lote_q.modelo, lote_q.dim, db_path=db_path)
+
+    # Pedir mais vizinhos se houver filtros posteriores
+    mult_k = 3 if filtros else 1
+    limite_busca = min(max(k * mult_k, 10), max(vs.total(), 1))
+    pares_id_score = vs.buscar(vetor_q, k=limite_busca)
+
+    if not pares_id_score:
+        return []
+
+    default_min = 0.05 if getattr(lote_q, "degradado", False) else 0.15
+    score_minimo = float(obter_config_valor("rag_score_minimo", default_min))
+
+    chunk_ids = [cid for cid, score in pares_id_score if score >= score_minimo]
+    if not chunk_ids:
+        return []
+
+    score_por_id = dict(pares_id_score)
+
+    db = Database(db_path)
+    conn = sqlite3.connect(db.db_path)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+
+    placeholders = ",".join("?" for _ in chunk_ids)
+    cursor.execute(f'''
+        SELECT c.id as chunk_id, c.conteudo, c.ordem, c.pagina,
+               t.documento_id, d.nome_arquivo, d.tipo, d.categoria_padrao
+        FROM chunks c
+        JOIN textos_extraidos t ON c.texto_id = t.id
+        JOIN documentos d ON t.documento_id = d.id
+        WHERE c.id IN ({placeholders})
+    ''', chunk_ids)
+    rows = cursor.fetchall()
+    conn.close()
+
+    trechos: List[Trecho] = []
+    for r in rows:
+        cid = r["chunk_id"]
+        tipo_doc = r["tipo"] or "genérico"
+        cat_doc = r["categoria_padrao"] or "Administrativo / Geral"
+
+        # Aplicar filtros opcionais
+        if filtros:
+            if "tipo" in filtros and filtros["tipo"] and filtros["tipo"].lower() != "todos":
+                if tipo_doc.lower() != filtros["tipo"].lower():
+                    continue
+            if "categoria" in filtros and filtros["categoria"] and filtros["categoria"].lower() != "todas":
+                if cat_doc.lower() != filtros["categoria"].lower():
+                    continue
+            if "doc_id" in filtros and filtros["doc_id"]:
+                if r["documento_id"] != filtros["doc_id"]:
+                    continue
+
+        trechos.append(Trecho(
+            chunk_id=cid,
+            doc_id=r["documento_id"],
+            nome_arquivo=r["nome_arquivo"],
+            pagina=r["pagina"],
+            conteudo=r["conteudo"],
+            score=score_por_id.get(cid, 0.0),
+            tipo=tipo_doc,
+            categoria=cat_doc,
+            ordem=r["ordem"]
+        ))
+
+    # Ordenar por score decrescente e limitar a k
+    trechos.sort(key=lambda t: t.score, reverse=True)
+    resultados = trechos[:k]
+
+    lat_busca = (time.perf_counter() - t0) * 1000.0
+    registrar_seguro(
+        etapa="rag_busca",
+        provedor=lote_q.modelo,
+        latencia_ms=lat_busca,
+        tokens_in=len(consulta.split()),
+        status="ok",
+        extra={"k": k, "encontrados": len(resultados)}
+    )
+    return resultados
+
+
+def responder(
+    pergunta: str,
+    historico: Optional[List[Dict[str, str]]] = None,
+    k: int = 4,
+    db_path: Optional[str] = None
+) -> RespostaRAG:
+    """
+    Gera resposta fundamentada usando RAG:
+    1. Recupera trechos mais relevantes via busca semântica
+    2. Constrói system prompt rigoroso exigindo resposta apenas nos trechos e citação de fonte [arquivo, p.N]
+    3. Incorpora histórico sem duplicar a pergunta atual
+    4. Chama o LLM e retorna RespostaRAG estruturada
+    """
+    t0 = time.perf_counter()
+    fontes = buscar(pergunta, k=k, db_path=db_path)
+
+    # Se não houver fontes ou pontuação insuficiente
+    if not fontes:
+        lat = (time.perf_counter() - t0) * 1000.0
+        return RespostaRAG(
+            texto="Não foram encontradas informações relevantes nos documentos processados para responder a esta pergunta.",
+            fontes=[],
+            provedor="nenhum",
+            latencia_ms=lat
+        )
+
+    # Formatar contexto documental com citações
+    contexto_blocos = []
+    for f in fontes:
+        pag_str = f"p.{f.pagina}" if f.pagina is not None else "p.1"
+        identificador = f"[{f.nome_arquivo}, {pag_str}]"
+        contexto_blocos.append(f"{identificador}:\n{f.conteudo}")
+
+    contexto_str = "\n\n---\n\n".join(contexto_blocos)
+
+    system_prompt = (
+        "Você é um assistente acadêmico e analista de documentos do Sistema OCR da UNEMAT.\n"
+        "REGRAS OBRIGATÓRIAS:\n"
+        "1. Responda única e exclusivamente com base nos trechos fornecidos abaixo.\n"
+        "2. Se a informação solicitada não estiver expressa nos trechos, responda com clareza: "
+        "'Não encontrei essa informação nos documentos consultados.'\n"
+        "3. Sempre cite a fonte dos dados no formato exato [arquivo, p.N] ao mencionar uma informação.\n"
+        "4. Não invente ou presuma fatos externos.\n\n"
+        f"TRECHOS EXTRAÍDOS DOS DOCUMENTOS:\n{contexto_str}"
+    )
+
+    messages: List[Dict[str, str]] = [{"role": "system", "content": system_prompt}]
+
+    # Adicionar histórico prévio (se houver, até 6 mensagens)
+    if historico:
+        for msg in historico[-6:]:
+            role = msg.get("role", "user")
+            content = msg.get("content", "")
+            if role in ("user", "assistant") and content.strip():
+                # Evitar incluir pergunta se idêntica à atual
+                if role == "user" and content.strip().lower() == pergunta.strip().lower():
+                    continue
+                messages.append({"role": role, "content": content})
+
+    # Adicionar a pergunta atual uma vez só
+    messages.append({"role": "user", "content": pergunta})
+
+    # Chamar LLM
+    doc_id_ref = fontes[0].doc_id if fontes else None
+    texto_resposta, resposta_obj = chamar_llm(messages, doc_id=doc_id_ref, max_tokens=600)
+
+    lat_total = (time.perf_counter() - t0) * 1000.0
+
+    provedor = "desconhecido"
+    modelo = ""
+    tokens_in = 0
+    tokens_out = 0
+
+    if resposta_obj is not None:
+        provedor = getattr(resposta_obj, "provedor", "llm_router")
+        modelo = getattr(resposta_obj, "modelo", "")
+        tokens_in = getattr(resposta_obj, "tokens_in", 0)
+        tokens_out = getattr(resposta_obj, "tokens_out", 0)
+
+    # Se LLM não estiver disponível, exibir os trechos encontrados amigavelmente
+    if not texto_resposta:
+        trechos_resumo = "\n\n".join([f"• [{f.nome_arquivo}, p.{f.pagina or 1}]: {f.conteudo[:180]}..." for f in fontes])
+        texto_resposta = (
+            "⚠️ O modelo de linguagem não está disponível no momento para sintetizar a resposta.\n"
+            f"Resultados encontrados na busca documental:\n\n{trechos_resumo}"
+        )
+        provedor = "busca_direta"
+
+    registrar_seguro(
+        etapa="rag_resposta",
+        provedor=provedor,
+        modelo=modelo,
+        latencia_ms=lat_total,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out,
+        status="ok"
+    )
+
+    return RespostaRAG(
+        texto=texto_resposta,
+        fontes=fontes,
+        provedor=provedor,
+        modelo=modelo,
+        latencia_ms=lat_total,
+        tokens_in=tokens_in,
+        tokens_out=tokens_out
+    )
