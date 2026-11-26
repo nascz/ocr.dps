@@ -110,61 +110,136 @@ class StatsPanel(ctk.CTkFrame):
         
         try:
             stats = self.db.obter_estatisticas()
-            
-            # Total de documentos
-            total = stats.get('total_documentos', 0)
-            label_total = ctk.CTkLabel(
-                self.frame_stats,
-                text=f"Total: {total} documentos",
-                text_color=PALETA["texto_principal"],
-                font=("Segoe UI", 10)
-            )
-            label_total.pack(anchor="w", pady=2)
-            
-            # Por tipo
-            por_tipo = stats.get('por_tipo', {})
-            if por_tipo:
-                label_tipo = ctk.CTkLabel(
-                    self.frame_stats,
-                    text="Por tipo:",
-                    text_color=PALETA["texto_secundario"],
-                    font=("Segoe UI", 9)
+
+            # Consultar contagem de chunks/textos no SQLite
+            total_chunks = 0
+            total_textos = 0
+            try:
+                import sqlite3
+                conn = sqlite3.connect(self.db.db_path)
+                cur = conn.cursor()
+                cur.execute("SELECT COUNT(*) FROM textos_extraidos")
+                total_textos = cur.fetchone()[0]
+                cur.execute("SELECT COUNT(*) FROM chunks")
+                total_chunks = cur.fetchone()[0]
+                conn.close()
+            except Exception:
+                pass
+
+            # Consultar métricas de execução (OCR + LLM)
+            resumo_prov = {}
+            total_execs = 0
+            try:
+                from .metricas import resumo_por_provedor
+                resumo_prov = resumo_por_provedor() or {}
+                total_execs = sum(v.get("total_execucoes", 0) for v in resumo_prov.values())
+            except Exception:
+                pass
+
+            total_docs = stats.get("total_documentos", 0)
+            tamanho_mb = stats.get("tamanho_total_mb", 0.0)
+            precisao = float(stats.get("precisao_media", 0.0) or 0.0)
+            prec_pct = precisao if precisao > 1.0 else (precisao * 100.0)
+
+            # Linha 1: 4 Cards KPI
+            kpi_row = ctk.CTkFrame(self.frame_stats, fg_color="transparent")
+            kpi_row.pack(fill="x", pady=(0, 10))
+            for col in range(4):
+                kpi_row.grid_columnconfigure(col, weight=1)
+
+            kpis = [
+                ("Documentos", str(total_docs), f"{tamanho_mb:.2f} MB em disco", PALETA["accent"]),
+                ("Precisão OCR", f"{prec_pct:.1f}%", f"{total_textos} textos extraídos", PALETA["sucesso"] if prec_pct >= 80.0 else PALETA["atencao"]),
+                ("Base Vetorial (RAG)", str(total_chunks), "chunks indexados", PALETA["accent_violet"]),
+                ("Execuções (OCR/LLM)", str(total_execs), f"{len(resumo_prov)} provedor(es)", PALETA["texto_destaque"]),
+            ]
+
+            for idx, (titulo_kpi, valor_kpi, sub_kpi, cor_kpi) in enumerate(kpis):
+                card = ctk.CTkFrame(
+                    kpi_row,
+                    fg_color=PALETA["fundo_claro"],
+                    corner_radius=6,
+                    border_width=1,
+                    border_color=PALETA["borda_aero"],
                 )
-                label_tipo.pack(anchor="w", pady=(5, 2))
-                
-                for tipo, count in por_tipo.items():
-                    label_item = ctk.CTkLabel(
-                        self.frame_stats,
-                        text=f"  • {tipo}: {count}",
-                        text_color=PALETA["texto_principal"],
-                        font=("Segoe UI", 9)
-                    )
-                    label_item.pack(anchor="w", pady=1)
-            
-            # Tamanho total
-            tamanho_mb = stats.get('tamanho_total_mb', 0)
-            label_size = ctk.CTkLabel(
-                self.frame_stats,
-                text=f"Tamanho: {tamanho_mb:.2f} MB",
+                card.grid(row=0, column=idx, sticky="nsew", padx=4)
+                ctk.CTkLabel(card, text=titulo_kpi, font=("Segoe UI", 10), text_color=PALETA["texto_secundario"]).pack(anchor="w", padx=10, pady=(8, 2))
+                ctk.CTkLabel(card, text=valor_kpi, font=("Segoe UI", 20, "bold"), text_color=cor_kpi).pack(anchor="w", padx=10)
+                ctk.CTkLabel(card, text=sub_kpi, font=("Segoe UI", 9), text_color=PALETA["texto_terciario"]).pack(anchor="w", padx=10, pady=(0, 8))
+
+            # Linha 2: 2 painéis (Tipos de Documentos | Métricas por Provedor)
+            bottom = ctk.CTkFrame(self.frame_stats, fg_color="transparent")
+            bottom.pack(fill="both", expand=True)
+            bottom.grid_rowconfigure(0, weight=1)
+            bottom.grid_columnconfigure(0, weight=1)
+            bottom.grid_columnconfigure(1, weight=2)
+
+            # Painel Esquerdo: Distribuição por tipo
+            painel_tipos = ctk.CTkFrame(
+                bottom,
+                fg_color=PALETA["console_bg"],
+                corner_radius=6,
+                border_width=1,
+                border_color=PALETA["borda_aero"],
+            )
+            painel_tipos.grid(row=0, column=0, sticky="nsew", padx=(4, 6))
+            ctk.CTkLabel(painel_tipos, text="Documentos por Tipo", font=("Segoe UI", 11, "bold"), text_color=PALETA["texto_principal"]).pack(anchor="w", padx=10, pady=(8, 6))
+
+            por_tipo = stats.get("por_tipo", {})
+            if por_tipo:
+                linhas_tipo = "\n".join(f"  {str(t):<22} {c}" for t, c in sorted(por_tipo.items(), key=lambda x: -x[1])[:12])
+            else:
+                linhas_tipo = "  Nenhum documento classificado."
+            txt_tipos = ctk.CTkTextbox(
+                painel_tipos,
+                font=("Consolas", 10),
+                fg_color=PALETA["console_bg"],
                 text_color=PALETA["texto_principal"],
-                font=("Segoe UI", 10)
+                border_width=0,
             )
-            label_size.pack(anchor="w", pady=(5, 2))
-            
-            # Precisão média
-            precisao = stats.get('precisao_media', 0)
-            label_prec = ctk.CTkLabel(
-                self.frame_stats,
-                text=f"Precisão média: {precisao:.1%}",
-                text_color=PALETA["sucesso"] if precisao > 0.8 else PALETA["atencao"],
-                font=("Segoe UI", 10)
+            txt_tipos.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+            txt_tipos.insert("1.0", linhas_tipo)
+            txt_tipos.configure(state="disabled")
+
+            # Painel Direito: Métricas por Provedor / Motor
+            painel_prov = ctk.CTkFrame(
+                bottom,
+                fg_color=PALETA["console_bg"],
+                corner_radius=6,
+                border_width=1,
+                border_color=PALETA["borda_aero"],
             )
-            label_prec.pack(anchor="w", pady=2)
-            
+            painel_prov.grid(row=0, column=1, sticky="nsew", padx=(6, 4))
+            ctk.CTkLabel(painel_prov, text="Desempenho por Provedor / Motor", font=("Segoe UI", 11, "bold"), text_color=PALETA["texto_principal"]).pack(anchor="w", padx=10, pady=(8, 6))
+
+            if resumo_prov:
+                cab = f"{'Provedor':<16} {'Exec':>5} {'Falha':>6} {'Med(ms)':>9} {'Tokens':>8}\n" + ("-" * 48)
+                linhas_p = [cab]
+                for prov, info in resumo_prov.items():
+                    linhas_p.append(
+                        f"{prov[:16]:<16} {info.get('total_execucoes', 0):>5} "
+                        f"{info.get('falhas', 0):>6} {info.get('latencia_mediana_ms', 0.0):>9.1f} "
+                        f"{info.get('tokens_total', 0):>8}"
+                    )
+                texto_prov = "\n".join(linhas_p)
+            else:
+                texto_prov = "Nenhuma execução registrada ainda.\nProcesse um documento ou use o Chat IA para popular as métricas."
+
+            txt_prov = ctk.CTkTextbox(
+                painel_prov,
+                font=("Consolas", 10),
+                fg_color=PALETA["console_bg"],
+                text_color=PALETA["texto_principal"],
+                border_width=0,
+            )
+            txt_prov.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+            txt_prov.insert("1.0", texto_prov)
+            txt_prov.configure(state="disabled")
+
         except Exception as e:
             label_erro = ctk.CTkLabel(
                 self.frame_stats,
-                text=f"Erro ao carregar: {str(e)[:50]}",
+                text=f"Erro ao carregar: {str(e)[:80]}",
                 text_color=PALETA["erro"],
                 font=("Segoe UI", 9)
             )

@@ -283,6 +283,43 @@ def _buscar_lexical_e_arquivo(
                 ordem=r["ordem"]
             ))
 
+    # 2. Fallback em textos_extraidos para documentos que ainda não têm chunks
+    if not candidatos:
+        conn = sqlite3.connect(db.db_path)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute('''
+            SELECT t.id as texto_id, t.texto, t.documento_id, d.nome_arquivo, d.tipo, d.categoria_padrao
+            FROM textos_extraidos t
+            JOIN documentos d ON t.documento_id = d.id
+            ORDER BY t.id DESC
+        ''')
+        rows_txt = cursor.fetchall()
+        conn.close()
+
+        for r in rows_txt:
+            nome_norm = _norm(r["nome_arquivo"] or "")
+            texto_bruto = r["texto"] or ""
+            conteudo_norm = _norm(texto_bruto)
+            score_lex = 0.0
+            for t in termos:
+                if t in nome_norm:
+                    score_lex += 1.5
+                if t in conteudo_norm:
+                    score_lex += 0.4
+            if score_lex > 0:
+                candidatos.append(Trecho(
+                    chunk_id=-int(r["texto_id"]),
+                    doc_id=r["documento_id"],
+                    nome_arquivo=r["nome_arquivo"],
+                    pagina=1,
+                    conteudo=texto_bruto[:1200],
+                    score=min(0.99, score_lex / max(len(termos), 1)),
+                    tipo=r["tipo"] or "genérico",
+                    categoria=r["categoria_padrao"] or "Administrativo / Geral",
+                    ordem=0,
+                ))
+
     candidatos.sort(key=lambda t: (t.score, -t.ordem), reverse=True)
     return candidatos[:k]
 
