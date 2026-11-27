@@ -317,11 +317,14 @@ def _extrair_extras_e_alertas(texto: str) -> Tuple[Dict[str, str], List[str]]:
     if m_rg:
         extras["rg"] = m_rg.group(1).strip()
 
-    # Naturalidade
-    m_nat = re.search(r"Naturalidade(?:\s*/\s*Place\s+of\s+Birth)?\s*[:\"\-\n]+\s*([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-záéíóúâêôãõç\s/\-]{3,40})", texto)
+    # Naturalidade (ignorando cabeçalho bilíngue 'Validade / Expiry' na mesma linha)
+    m_nat = re.search(
+        r"Naturalidade(?:\s*/\s*Place\s+of\s+Birth)?(?:[^\n\r]*Validade\s*/\s*Expiry)?\s*[:\"\-\r\n|,]+\s*([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-ZÁÉÍÓÚÂÊÔÃÕÇ\s/\-]{3,38})",
+        texto,
+    )
     if m_nat:
-        nat_limpa = m_nat.group(1).splitlines()[0].strip(" :|.,-\"")
-        if len(nat_limpa) >= 3:
+        nat_limpa = re.sub(r"\bINDETERMINADA\b.*", "", m_nat.group(1)).splitlines()[0].strip(" :|.,-\"")
+        if len(nat_limpa) >= 3 and "expiry" not in nat_limpa.lower():
             extras["naturalidade"] = nat_limpa
 
     # Auditoria determinística de todas as datas DD/MM/AAAA no texto OCR
