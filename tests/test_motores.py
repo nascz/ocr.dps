@@ -101,3 +101,35 @@ def test_pre_analise_imagem_perfis():
     colorida[:, :] = (120, 185, 110)
     info_col = pre_analisar_imagem(colorida)
     assert info_col["perfil"] == "documento_texturizado"
+
+
+def test_auto_rotacao_180_documento_curto_onde_osd_falha(tmp_path):
+    from PIL import Image, ImageDraw, ImageFont
+    from codigo.ocr_funcoes import processar_imagem_completo
+
+    # Cria imagem curta tipo cartão (poucas palavras: OSD falha, mas plausibilidade detecta 180°)
+    img = Image.new("RGB", (900, 360), color=(248, 248, 248))
+    draw = ImageDraw.Draw(img)
+    fonte = None
+    for fp in (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\calibri.ttf"):
+        try:
+            fonte = ImageFont.truetype(fp, 34)
+            break
+        except Exception:
+            pass
+    if fonte is None:
+        fonte = ImageFont.load_default()
+
+    draw.text((50, 60), "SECRETARIA DE SEGURANCA PUBLICA", fill="black", font=fonte)
+    draw.text((50, 130), "CARTEIRA DE IDENTIDADE", fill="black", font=fonte)
+    draw.text((50, 200), "DATA DE NASCIMENTO: 15/04/1992", fill="black", font=fonte)
+
+    # Salva DE CABEÇA PARA BAIXO (180 graus)
+    caminho_180 = tmp_path / "cartao_rg_invertido_180.png"
+    img.rotate(180, expand=True).save(caminho_180, "PNG")
+
+    res = processar_imagem_completo(str(caminho_180))
+    assert res is not None
+    texto_up = res.texto.upper()
+    assert "SEGURANCA" in texto_up or "IDENTIDADE" in texto_up
+    assert "15/04/1992" in texto_up

@@ -341,9 +341,12 @@ class ProcessingPanel(ctk.CTkFrame):
 
             perfil = pre.get("perfil", "padrao")
             cand = diag.get("candidato_escolhido", "binaria")
+            autorot = diag.get("auto_rotacao", {}) if isinstance(diag, dict) else {}
+            ang_auto = autorot.get("angulo", 0) if isinstance(autorot, dict) else 0
             sc_verif = verif.get("score", 0.0)
+            rot_info = f" | auto_rot={ang_auto} graus" if ang_auto else ""
             detalhe_str = (
-                f"  Pré-análise: perfil={perfil} (nitidez={pre.get('nitidez', '-')}, filtro={cand})\n"
+                f"  Pré-análise: perfil={perfil} (nitidez={pre.get('nitidez', '-')}, filtro={cand}{rot_info})\n"
                 f"  Métricas   : confiança={conf_ocr:.1f}% | score_fidelidade={sc_verif:.2f} | tempo={tempo_s:.2f}s"
             )
             if rev_ia and rev_ia.get("linhas_corrigidas", 0) > 0:

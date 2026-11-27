@@ -24,6 +24,28 @@ def _normalizar(texto: str) -> str:
     return sem_acento.lower()
 
 
+# Mapa aproximado de caracteres maiúsculos/minúsculos lidos de cabeça para baixo (180°) pelo OCR
+# Usado apenas como resgate de classificação quando o texto legado foi salvo invertido
+_TABELA_RESGATE_180 = str.maketrans({
+    "v": "a", "w": "m", "m": "w", "u": "n", "d": "p", "p": "d",
+    "b": "q", "q": "b", "y": "r", "l": "t", "3": "e", "4": "f",
+    "6": "9", "9": "6", "0": "o",
+})
+
+
+def _decodificar_sinais_180(texto: str) -> str:
+    """Reverte linhas curtas para detectar âncoras em textos legados extraídos a 180°."""
+    linhas_rev = []
+    for ln in _normalizar(texto).splitlines():
+        s = ln.strip()
+        if s:
+            rev = s[::-1]
+            # Padrões frequentes de dígrafos invertidos em fontes de documentos brasileiros
+            rev = rev.replace("ah", "m").replace("ov", "da").replace("av", "da").replace("13", "e")
+            linhas_rev.append(rev.translate(_TABELA_RESGATE_180))
+    return "\n".join(linhas_rev)
+
+
 # Catálogo estruturado de tipos:
 # - primarios: expressões altamente específicas do documento (peso 2.5 por match)
 # - secundarios: termos de apoio contextual (peso 0.6 por match, só contam se houver pelo menos 1 primário ou >= 3 secundários fortes)
@@ -46,6 +68,14 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
             r"falecido",
             r"obito",
             r"cartorio",
+            r"nao\s+fetal",
+        ],
+        "fuzzy": [
+            "certidao de obito",
+            "declaracao de obito",
+            "nome do falecido",
+            "data do falecimento",
+            "acidente ou violencia",
         ],
         "peso_base": 1.0,
     },
@@ -90,12 +120,18 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
             r"senatran",
             r"denatran",
             r"detran",
+            r"federativa\s+do\s+brasil[\s\S]{0,60}transito",
         ],
         "secundarios": [
             r"1a\s+habilitacao",
             r"primeira\s+habilitacao",
-            r"acc\b",
+            r"transito",
             r"validade",
+        ],
+        "fuzzy": [
+            "carteira nacional de habilitacao",
+            "permissao para dirigir",
+            "departamento estadual de transito",
         ],
         "peso_base": 1.0,
     },
@@ -103,20 +139,31 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
         "primarios": [
             r"carteira\s+de\s+identidade",
             r"registro\s+geral",
-            r"secretaria\s+de\s+(?:estado\s+de\s+)?seguranca\s+publica",
+            r"secretaria\s+de\s+(?:estado\s+de\s+)?seguranca\s+public[a-z]",
             r"instituto\s+de\s+[ik]dentificac[a-z]{1,3}",
             r"politec",
             r"ssp[\s/\-][a-z]{2}",
             r"cardholder.?s\s+signature",
             r"valida\s+em\s+todo\s+o\s+territorio\s+nacional",
+            r"lei\s+n[oº°]?\s*7\.?116",
         ],
         "secundarios": [
             r"filiacao",
             r"naturalidade",
             r"doc\.?\s*origem",
             r"orgao\s+expedidor",
+            r"expe[dn]icao",
+            r"data\s+de\s+nascimento",
             r"assinatura\s+do\s+titular",
             r"assinatura\s+do\s+diretor",
+        ],
+        "fuzzy": [
+            "secretaria de seguranca publica",
+            "seguranca publica",
+            "instituto de identificacao",
+            "carteira de identidade",
+            "valida em todo o territorio nacional",
+            "assinatura do diretor",
         ],
         "peso_base": 0.98,
     },
@@ -125,17 +172,23 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
             r"comprovante\s+de\s+situacao\s+cadastral\s+no\s+cpf",
             r"cadastro\s+de\s+pessoas\s+fisicas",
             r"situacao\s+cadastral\s*:\s*regular",
+            r"ministerio\s+da\s+fazenda[\s\S]{0,80}cpf",
         ],
         "secundarios": [
             r"receita\s+federal",
             r"ministerio\s+da\s+fazenda",
+        ],
+        "fuzzy": [
+            "ministerio da fazenda",
+            "cadastro de pessoas fisicas",
+            "comprovante de situacao cadastral",
         ],
         "peso_base": 0.96,
     },
     "título de eleitor": {
         "primarios": [
             r"titulo\s+eleitoral",
-            r"titulo\s+de\s+eleitor",
+            r"[tp]itulo\s+de\s+eleitor",
             r"justica\s+eleitoral",
             r"zona\s+eleitoral",
         ],
@@ -144,7 +197,32 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
             r"inscricao",
             r"tribunal\s+superior\s+eleitoral",
         ],
+        "fuzzy": [
+            "titulo de eleitor",
+            "justica eleitoral",
+        ],
         "peso_base": 0.96,
+    },
+    "certidão / registro cartorial": {
+        "primarios": [
+            r"servico\s+notarial\s+e\s+registral",
+            r"tabelionato\s+de\s+notas",
+            r"oficial\s+d[eo]\s+registro\s+civil",
+            r"registro\s+civil[\s\S]{0,120}certid",
+            r"liv\.?\s*\d+[\-\s]?[ab]?[\s\S]{0,25}fls\.?\s*\d+",
+        ],
+        "secundarios": [
+            r"cartorio",
+            r"comarca",
+            r"distrito",
+            r"certidao",
+        ],
+        "fuzzy": [
+            "servico notarial e registral",
+            "oficial do registro civil",
+            "registro civil das pessoas naturais",
+        ],
+        "peso_base": 0.93,
     },
 
     # --- ACADÊMICO / ESCOLAR ---
@@ -265,6 +343,21 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
         ],
         "peso_base": 0.94,
     },
+    "atividade / avaliação acadêmica": {
+        "primarios": [
+            r"lista\s+de\s+exercicios",
+            r"avaliacao\s+(?:bimestral|semestral|parcial|final)",
+            r"caderno\s+de\s+questoes",
+            r"questao\s+0?1\b",
+        ],
+        "secundarios": [
+            r"resolva",
+            r"calcule",
+            r"converta",
+            r"professor",
+        ],
+        "peso_base": 0.92,
+    },
     "trabalho acadêmico / tcc": {
         "primarios": [
             r"trabalho\s+de\s+conclusao\s+de\s+curso",
@@ -368,6 +461,23 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
     },
 
     # --- SAÚDE ---
+    "cartão sus / saúde": {
+        "primarios": [
+            r"cartao\s+nacional\s+(?:de\s+)?saude",
+            r"\bcns\b\s*[:nº]*\s*\d{3}",
+            r"\b\d{3}\s+\d{4}\s+\d{4}\s+\d{4}\b",
+        ],
+        "secundarios": [
+            r"sistema\s+unico\s+de\s+saude",
+            r"grupo\s+sanguineo",
+            r"data\s+nasc",
+        ],
+        "fuzzy": [
+            "cartao nacional de saude",
+            "sistema unico de saude",
+        ],
+        "peso_base": 0.95,
+    },
     "atestado / laudo médico": {
         "primarios": [
             r"atestado\s+medico",
@@ -526,22 +636,53 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
 }
 
 
+def _pista_por_nome_arquivo(nome_arquivo: str) -> Optional[Tuple[str, float]]:
+    nome_norm = _normalizar(nome_arquivo)
+    if not nome_norm:
+        return None
+    pistas_nome = [
+        ("historico", "histórico escolar"),
+        ("boletim", "boletim"),
+        ("matricula", "declaração de matrícula"),
+        ("diploma", "diploma"),
+        ("tcc", "trabalho acadêmico / tcc"),
+        ("pre-projeto", "trabalho acadêmico / tcc"),
+        ("apostila", "livro"),
+        ("minicurso", "livro"),
+        ("lista_", "atividade / avaliação acadêmica"),
+        ("certidao", "certidão / registro cartorial"),
+        ("recibo", "recibo"),
+        ("contrato", "contrato"),
+        ("relatorio", "relatório"),
+    ]
+    for chave, tipo_alvo in pistas_nome:
+        if chave in nome_norm:
+            return (tipo_alvo, 0.58)
+    if re.search(r"\b\d{4}\.\d{4,5}v\d+\b", nome_norm):
+        # Padrão arXiv (ex.: 2011.13534v2.pdf)
+        return ("artigo", 0.65)
+    return None
+
+
 def classificar_documento(
     texto: str,
     nome_arquivo: str = "",
     usar_ia_local: bool = True
 ) -> Tuple[str, float]:
     """
-    Classifica um documento combinando padrões normalizados de alta precisão
-    e fallback opcional por IA local quando a confiança heurística é baixa.
+    Classifica um documento combinando padrões exatos, similaridade fuzzy tolerante a OCR,
+    regras estruturais de frente/verso, resgate de texto invertido (180°) e fallback IA.
     """
     if not texto or not str(texto).strip():
+        pista = _pista_por_nome_arquivo(nome_arquivo)
+        if pista:
+            return pista
         return ("desconhecido", 0.0)
 
     texto_str = str(texto)
     tipo_padrao, confianca_padrao = _classificar_por_padrao(texto_str, nome_arquivo)
 
-    if confianca_padrao >= 0.65 or not usar_ia_local:
+    if confianca_padrao >= 0.62 or not usar_ia_local:
         return (tipo_padrao, confianca_padrao)
 
     tipo_ia, confianca_ia = _classificar_por_ia(texto_str)
@@ -551,48 +692,68 @@ def classificar_documento(
     return (tipo_padrao, confianca_padrao)
 
 
-def _classificar_por_padrao(texto: str, nome_arquivo: str = "") -> Tuple[str, float]:
-    """Classificação rápida determinística tolerante a falta de acentos e ruído leve."""
-    texto_norm = _normalizar(texto)
-    nome_norm = _normalizar(nome_arquivo)
+def _pontuar_catalogo(texto_norm: str, usar_fuzzy: bool = True, limiar_fuzzy: float = 83.5) -> Dict[str, float]:
+    try:
+        from rapidfuzz import fuzz
+    except ImportError:
+        fuzz = None
 
     scores: Dict[str, float] = {}
+    texto_compacto = re.sub(r"\s+", " ", texto_norm).strip()
 
     for tipo, cfg in CATALOGO_TIPOS.items():
         primarios = cfg["primarios"]
         secundarios = cfg["secundarios"]
+        fuzzy_list = cfg.get("fuzzy", [])
         peso_base = cfg["peso_base"]
 
         hits_prim = sum(1 for p in primarios if re.search(p, texto_norm))
         hits_sec = sum(1 for s in secundarios if re.search(s, texto_norm))
 
-        # Só aceita apenas secundários se houver pelo menos 3 evidências secundárias claras
-        if hits_prim == 0 and hits_sec < 3:
+        hits_fuzzy = 0
+        if usar_fuzzy and fuzz is not None and hits_prim == 0 and len(texto_compacto) >= 12:
+            for ancor_f in fuzzy_list:
+                if fuzz.partial_ratio(ancor_f, texto_compacto) >= limiar_fuzzy:
+                    hits_fuzzy += 1
+
+        # Regra estrutural para verso de RG (sem cabeçalho 'Carteira de Identidade'):
+        # presença de 'filiacao' + pelo menos 1 campo típico de verso de RG
+        bonus_estrutural = 0.0
+        if tipo == "rg / identidade" and hits_prim == 0 and hits_fuzzy == 0:
+            tem_filiacao = bool(re.search(r"filiacao", texto_norm)) or (
+                fuzz is not None and fuzz.partial_ratio("filiacao", texto_compacto) >= 85.0
+            )
+            if tem_filiacao and hits_sec >= 2:
+                bonus_estrutural = 0.55
+
+        if hits_prim == 0 and hits_fuzzy == 0 and bonus_estrutural == 0.0 and hits_sec < 3:
             continue
 
-        bruto = (hits_prim * 0.45) + (hits_sec * 0.12)
-        if hits_prim >= 2:
+        bruto = (hits_prim * 0.45) + (hits_fuzzy * 0.38) + (hits_sec * 0.14) + bonus_estrutural
+        if (hits_prim + hits_fuzzy) >= 2:
             bruto += 0.18
         scores[tipo] = min(0.97, bruto * peso_base)
 
-    # Pistas auxiliares pelo nome do arquivo quando o texto é muito curto/ruidoso
-    if not scores and nome_norm:
-        pistas_nome = [
-            ("historico", "histórico escolar"),
-            ("boletim", "boletim"),
-            ("matricula", "declaração de matrícula"),
-            ("diploma", "diploma"),
-            ("certidao", "declaração / procuração"),
-            ("recibo", "recibo"),
-            ("contrato", "contrato"),
-            ("relatorio", "relatório"),
-            ("tcc", "trabalho acadêmico / tcc"),
-        ]
-        for chave, tipo_alvo in pistas_nome:
-            if chave in nome_norm:
-                return (tipo_alvo, 0.55)
+    return scores
+
+
+def _classificar_por_padrao(texto: str, nome_arquivo: str = "") -> Tuple[str, float]:
+    """Classificação determinística multicamada: Regex -> Fuzzy OCR -> Frente/Verso -> Resgate 180°."""
+    texto_norm = _normalizar(texto)
+    scores = _pontuar_catalogo(texto_norm, usar_fuzzy=True)
+
+    # Se não pontuou na orientação normal, testar se é texto legado salvo a 180°
+    if not scores and len(texto_norm) >= 12:
+        texto_180 = _decodificar_sinais_180(texto)
+        scores_180 = _pontuar_catalogo(texto_180, usar_fuzzy=True, limiar_fuzzy=78.0)
+        if scores_180:
+            melhor_180 = max(scores_180, key=scores_180.get)
+            return (melhor_180, round(min(scores_180[melhor_180] * 0.90, 0.88), 3))
 
     if not scores:
+        pista = _pista_por_nome_arquivo(nome_arquivo)
+        if pista:
+            return pista
         return ("outros", 0.30)
 
     tipo_melhor = max(scores, key=scores.get)
@@ -650,6 +811,7 @@ MAPA_MACRO_CATEGORIAS: Dict[str, str] = {
     "certidão de casamento": "Identificação / Civil",
     "certidão de óbito": "Identificação / Civil",
     "título de eleitor": "Identificação / Civil",
+    "certidão / registro cartorial": "Identificação / Civil",
 
     # Acadêmico / Escolar
     "histórico escolar": "Acadêmico / Escolar",
@@ -661,6 +823,7 @@ MAPA_MACRO_CATEGORIAS: Dict[str, str] = {
     "declaração de frequência": "Acadêmico / Escolar",
     "ata de resultados": "Acadêmico / Escolar",
     "requerimento acadêmico": "Acadêmico / Escolar",
+    "atividade / avaliação acadêmica": "Acadêmico / Escolar",
     "trabalho acadêmico / tcc": "Acadêmico / Escolar",
     "artigo": "Acadêmico / Escolar",
     "livro": "Acadêmico / Escolar",
@@ -673,6 +836,7 @@ MAPA_MACRO_CATEGORIAS: Dict[str, str] = {
     "formulário": "Administrativo / Geral",
 
     # Saúde
+    "cartão sus / saúde": "Saúde / Médico",
     "atestado / laudo médico": "Saúde / Médico",
 
     # Financeiro / Fiscal
@@ -713,6 +877,7 @@ def obter_icone_tipo(tipo_documento: str) -> str:
         "certidão de casamento": "[CASAM]",
         "certidão de óbito": "[OBITO]",
         "título de eleitor": "[ELEIT]",
+        "certidão / registro cartorial": "[CART]",
         "histórico escolar": "[HIST]",
         "declaração de matrícula": "[MATR]",
         "boletim": "[BOLETIM]",
@@ -721,12 +886,14 @@ def obter_icone_tipo(tipo_documento: str) -> str:
         "declaração de frequência": "[FREQ]",
         "ata de resultados": "[ATA]",
         "requerimento acadêmico": "[REQ]",
+        "atividade / avaliação acadêmica": "[AVAL]",
         "trabalho acadêmico / tcc": "[TCC]",
         "artigo": "[ARTIGO]",
         "livro": "[LIVRO]",
         "guia / taxa municipal": "[GUIA]",
         "ofício / portaria": "[OFICIO]",
         "declaração / procuração": "[DECL]",
+        "cartão sus / saúde": "[SUS]",
         "atestado / laudo médico": "[MED]",
         "fatura": "[NF]",
         "boleto / comprovante": "[COMP]",

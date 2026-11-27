@@ -210,6 +210,75 @@ def _ocr_com_confianca(
     return texto, conf_media
 
 
+def _descobrir_melhor_rotacao_plausivel(
+    img_base: Image.Image,
+    texto_0: str,
+    conf_0: float,
+    config: str = '--oem 3 --psm 6 -l por+eng',
+) -> Tuple[int, Dict[str, object]]:
+    """Testa rotações 180°, 90° e 270° em miniatura rápida quando a leitura a 0° parece invertida."""
+    from .preprocessamento import avaliar_plausibilidade_orientacao
+
+    av_0 = avaliar_plausibilidade_orientacao(texto_0, conf_0)
+    if av_0["orientacao_confiavel"]:
+        return 0, {"acionada": False, "angulo": 0, "score_0": av_0["score"], "hits_0": av_0["hits_ancora"]}
+
+    # Reduzir imagem para teste rápido (~250ms por rotação)
+    w, h = img_base.size
+    lado_max = max(w, h, 1)
+    if lado_max > 1100:
+        fator = 1100.0 / float(lado_max)
+        amostra_0 = img_base.resize((max(1, int(w * fator)), max(1, int(h * fator))), Image.Resampling.BILINEAR)
+    else:
+        amostra_0 = img_base
+
+    melhor_ang = 0
+    melhor_score = float(av_0["score"])
+    melhor_hits = int(av_0["hits_ancora"])
+    testados: Dict[int, float] = {0: melhor_score}
+
+    # Testar 180° primeiro (erro mais comum em fotos de celular de RG/CPF/Certidões)
+    for ang in (180, 90, 270):
+        # PIL rotate é anti-horário: -ang gira no sentido horário
+        img_rot = amostra_0.rotate(-ang, expand=True)
+        try:
+            txt_r, conf_r = _ocr_com_confianca(img_rot, config)
+        except Exception:
+            continue
+        av_r = avaliar_plausibilidade_orientacao(txt_r, conf_r)
+        sc_r = float(av_r["score"])
+        hits_r = int(av_r["hits_ancora"])
+        testados[ang] = sc_r
+
+        if sc_r > melhor_score:
+            melhor_score = sc_r
+            melhor_hits = hits_r
+            melhor_ang = ang
+
+        # Atalho rápido: se 180° já ficou altamente confiável, não precisa gastar tempo em 90°/270°
+        if ang == 180 and av_r["orientacao_confiavel"] and hits_r >= av_0["hits_ancora"] + 3:
+            break
+
+    # Só aceita girar se houver ganho claro de plausibilidade linguística
+    ganho = melhor_score - float(av_0["score"])
+    if melhor_ang != 0 and (ganho >= 12.0 or melhor_hits >= int(av_0["hits_ancora"]) + 2):
+        return melhor_ang, {
+            "acionada": True,
+            "angulo": melhor_ang,
+            "score_0": av_0["score"],
+            "score_novo": round(melhor_score, 2),
+            "hits_ancora_novo": melhor_hits,
+            "scores_angulos": testados,
+        }
+
+    return 0, {
+        "acionada": True,
+        "angulo": 0,
+        "score_0": av_0["score"],
+        "scores_angulos": testados,
+    }
+
+
 def processar_imagem(
     caminho_ou_nome: str, imagens_dir: Optional[str] = None, motor: Optional[str] = None
 ) -> Optional[str]:
@@ -367,7 +436,43 @@ def processar_imagem_completo(
 
         tempo_ocr = round((time.perf_counter() - t_ocr_total_0) * 1000, 1)
         tempos_ms["ocr"] = tempo_ocr
-        tempos_ms["total"] = round(tempos_ms.get("preprocessamento", 0.0) + tempo_ocr, 1)
+
+        # ---- Auto-Rotação por Plausibilidade Linguística (0° / 180° / 90° / 270°) ----
+        info_autorot: Dict[str, object] = {"acionada": False, "angulo": 0}
+        img_ref_rot = img_cinza if img_cinza is not None else img_binaria
+        if img_ref_rot is not None:
+            t_rot0 = time.perf_counter()
+            ang_melhor, info_autorot = _descobrir_melhor_rotacao_plausivel(
+                img_ref_rot, melhor_texto, melhor_conf
+            )
+            if ang_melhor in (90, 180, 270):
+                # Girar os candidatos de alta resolução no ângulo descoberto e reextrair
+                for nome_cand, img_cand in ordem_candidatos:
+                    if img_cand is None:
+                        continue
+                    img_girada = img_cand.rotate(-ang_melhor, expand=True)
+                    try:
+                        txt_g, conf_g = _ocr_com_confianca(img_girada, config)
+                    except Exception:
+                        continue
+                    sc_g = _score_candidato(txt_g, conf_g)
+                    if sc_g > melhor_score_comp or int(info_autorot.get("hits_ancora_novo", 0)) >= 2:
+                        melhor_score_comp = max(melhor_score_comp, sc_g)
+                        melhor_texto = txt_g or ""
+                        melhor_conf = conf_g
+                        candidato_escolhido = f"{nome_cand}_rot{ang_melhor}"
+                        if melhor_conf >= limiar_segunda:
+                            break
+            tempo_autorot = round((time.perf_counter() - t_rot0) * 1000, 1)
+            if info_autorot.get("acionada"):
+                tempos_ms["auto_rotacao"] = tempo_autorot
+
+        tempos_ms["total"] = round(
+            tempos_ms.get("preprocessamento", 0.0)
+            + tempos_ms.get("ocr", 0.0)
+            + tempos_ms.get("auto_rotacao", 0.0),
+            1,
+        )
 
         texto_limpo = limpar_texto_ocr(melhor_texto)
 
@@ -388,6 +493,7 @@ def processar_imagem_completo(
         diagnostico: Dict[str, object] = {
             "pre_analise": pre_analise,
             "candidato_escolhido": candidato_escolhido,
+            "auto_rotacao": info_autorot,
             "motor": "tesseract",
         }
 

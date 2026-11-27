@@ -222,6 +222,72 @@ def normalizar_iluminacao(cinza: np.ndarray) -> np.ndarray:
 
 
 # -------------------------------------------------------- 5) rotação 90/180/270
+_VOCAB_ANCORA_PT = {
+    "de", "da", "do", "das", "dos", "em", "no", "na", "para", "por", "com", "sem",
+    "lei", "estado", "federal", "republica", "federativa", "brasil", "governo",
+    "secretaria", "ministerio", "prefeitura", "municipio", "registro", "geral",
+    "carteira", "identidade", "habilitacao", "nacional", "nome", "filiacao",
+    "naturalidade", "data", "nascimento", "expedicao", "validade", "assinatura",
+    "titular", "diretor", "cpf", "sexo", "certidao", "declaracao", "obito",
+    "casamento", "falecimento", "falecido", "cartorio", "oficio", "livro",
+    "folha", "termo", "matricula", "curso", "aluno", "escola", "universidade",
+    "historico", "notas", "media", "aprovado", "disciplina", "periodo", "valor",
+    "total", "recibo", "pagamento", "contrato", "endereco", "rua", "avenida",
+    "bairro", "cidade", "mato", "grosso", "saude", "medico", "instituto",
+    "seguranca", "publica", "transito", "eleitoral", "fazenda", "civil",
+}
+
+
+def avaliar_plausibilidade_orientacao(texto: str, conf_media: float = 0.0) -> Dict[str, Any]:
+    """Avalia se o texto extraído está na orientação correta usando vocabulário âncora PT-BR.
+
+    Documentos fotografados de cabeça para baixo (180°) ou de lado (90°/270°) onde o OSD
+    do Tesseract falha produzem sequências invertidas sem palavras reais em português
+    (ex.: 'VON3IZV4 VA OIYILSINIHA' em vez de 'MINISTERIO DA FAZENDA').
+    """
+    import re
+    import unicodedata
+
+    if not texto or not texto.strip():
+        return {
+            "score": 0.0,
+            "hits_ancora": 0,
+            "total_palavras": 0,
+            "orientacao_confiavel": False,
+        }
+
+    nfkd = unicodedata.normalize("NFKD", texto)
+    sem_acento = "".join(c for c in nfkd if not unicodedata.combining(c)).lower()
+    palavras = re.findall(r"[a-z]{2,}", sem_acento)
+    if not palavras:
+        return {
+            "score": 0.0,
+            "hits_ancora": 0,
+            "total_palavras": 0,
+            "orientacao_confiavel": False,
+        }
+
+    hits_ancora = sum(1 for p in palavras if p in _VOCAB_ANCORA_PT)
+    ancoras_unicas = len({p for p in palavras if p in _VOCAB_ANCORA_PT})
+    com_vogal = sum(1 for p in palavras if re.search(r"[aeiou]", p))
+    prop_vogal = com_vogal / float(len(palavras))
+
+    # Score composto (0 a ~100+)
+    score = (ancoras_unicas * 9.0) + (hits_ancora * 3.0) + (prop_vogal * 20.0) + (max(0.0, conf_media) * 0.35)
+    orientacao_confiavel = bool(
+        (ancoras_unicas >= 3 and conf_media >= 68.0)
+        or (ancoras_unicas >= 5)
+        or (len(palavras) >= 6 and prop_vogal >= 0.85 and conf_media >= 80.0)
+    )
+
+    return {
+        "score": round(score, 2),
+        "hits_ancora": ancoras_unicas,
+        "total_palavras": len(palavras),
+        "orientacao_confiavel": orientacao_confiavel,
+    }
+
+
 def corrigir_rotacao_osd(cinza: np.ndarray) -> Tuple[np.ndarray, int]:
     """Usa o OSD do Tesseract para detectar rotação de 90/180/270°.
 

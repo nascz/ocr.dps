@@ -44,6 +44,28 @@ def test_classificacao_documentos_civis_sem_falso_diploma():
     assert tipo_guia == "guia / taxa municipal"
 
 
+def test_classificador_fuzzy_verso_rg_e_resgate_180():
+    # 1. Verso de RG (sem título 'Carteira de Identidade')
+    verso_rg = "NOME: ROSANGELA PEREIRA\nFILIACAO: DOMINGOS PEREIRA\nNATURALIDADE: BARRA DO BUGRES\nDATA DE NASCIMENTO: 10/05/1980"
+    tipo_v, conf_v = classificar_documento(texto=verso_rg, usar_ia_local=False)
+    assert tipo_v == "rg / identidade"
+    assert conf_v >= 0.6
+
+    # 2. Ruído severo de OCR nas âncoras (fuzzy match)
+    ruido_ssp = "RUA DE SEGUR,NC A PUBLICA\nESTADO DE MATO GROSSO"
+    tipo_ssp, _ = classificar_documento(texto=ruido_ssp, usar_ia_local=False)
+    assert tipo_ssp == "rg / identidade"
+
+    ruido_cart = "MUNICIPIO DE BARRA DO BUGRES\nSEGUNDO SERyie9 NOTARIAL E REGISTRAL"
+    tipo_cart, _ = classificar_documento(texto=ruido_cart, usar_ia_local=False)
+    assert tipo_cart == "certidão / registro cartorial"
+
+    # 3. Texto legado extraído de cabeça para baixo (180°): 'MINISTERIO DA FAZENDA'
+    invertido_180 = "VON3IZV4 VA OIYILSINIHA\nBS Ok Moe: X"
+    tipo_inv, _ = classificar_documento(texto=invertido_180, usar_ia_local=False)
+    assert tipo_inv == "cpf / comprovante cadastral"
+
+
 def test_gerenciador_adicionar_documento_com_confianca_e_macro_categoria():
     with tempfile.TemporaryDirectory() as tmpdir:
         db_path = os.path.join(tmpdir, "test_doc.db")
