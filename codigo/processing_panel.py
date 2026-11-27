@@ -362,6 +362,21 @@ class ProcessingPanel(ctk.CTkFrame):
             usar_ia_local=usar_classif_ia,
         )
 
+        # Verificar duplicidade antes de gravar para alertar o operador em tempo real
+        alerta_dup_str = ""
+        try:
+            from .duplicidade import verificar_duplicidade
+            dup_res = verificar_duplicidade(texto=texto, nome_arquivo_atual=nome_arquivo)
+            ocorrencias_dup = dup_res.get("ocorrencias", [])
+            if ocorrencias_dup:
+                oc0 = ocorrencias_dup[0]
+                tipo_alerta = "DUPLICATA EXATA" if oc0.get("categoria_duplicidade") == "duplicata_exata" else "MESMO TITULAR"
+                alerta_dup_str = (
+                    f"  [ALERTA {tipo_alerta}] Já consta em '{oc0['nome_arquivo']}' (ID {oc0['doc_id']}) - {oc0['motivo']}\n"
+                )
+        except Exception:
+            pass
+
         self.gerenciador.adicionar_documento(
             nome_arquivo=nome_arquivo,
             tipo_documento=tipo_det,
@@ -374,6 +389,8 @@ class ProcessingPanel(ctk.CTkFrame):
 
         pct_tipo = int(conf_tipo * 100)
         self._append_safe(detalhe_str + "\n", "detalhe")
+        if alerta_dup_str:
+            self._append_safe(alerta_dup_str, "aviso")
         self._append_safe(f"  Classificado: [{tipo_det.upper()}] ({pct_tipo}%) -> Salvo e indexado no RAG\n\n", "sucesso")
         return True
 

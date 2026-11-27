@@ -88,6 +88,20 @@ class StatsPanel(ctk.CTkFrame):
         )
         btn_reclass.pack(side="right", padx=4)
 
+        btn_dup = ctk.CTkButton(
+            header,
+            text="Auditar Duplicidades",
+            font=("Segoe UI", 10, "bold"),
+            fg_color=PALETA["botao_cyan"],
+            hover_color=PALETA["botao_cyan_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            command=self._auditar_duplicidades,
+            width=148,
+            height=28
+        )
+        btn_dup.pack(side="right", padx=4)
+
         # Frame para estatísticas
         self.frame_stats = ctk.CTkFrame(self, fg_color="transparent")
         self.frame_stats.pack(fill="both", expand=True, padx=12, pady=(0, 12))
@@ -334,3 +348,79 @@ class StatsPanel(ctk.CTkFrame):
         except Exception as e:
             from tkinter import messagebox
             messagebox.showerror("Erro", f"Falha ao reclassificar base: {e}")
+
+    def _auditar_duplicidades(self) -> None:
+        """Varre o acervo em busca de documentos duplicados ou múltiplos cadastros do mesmo CPF/CNS."""
+        try:
+            from .duplicidade import auditar_duplicidades_acervo
+            db_path = getattr(self.db, "db_path", None)
+            res = auditar_duplicidades_acervo(db_path=db_path)
+
+            exatas = res.get("duplicatas_exatas", [])
+            vinculos = res.get("vinculos_titular", [])
+            linhas = [
+                "=" * 68,
+                "AUDITORIA DE DUPLICIDADE E VÍNCULO DE TITULAR NO ACERVO",
+                "=" * 68,
+                f"Documentos com texto analisados : {res.get('total_analisado', 0)}",
+                f"Duplicatas exatas detectadas    : {len(exatas)}",
+                f"Vínculos de mesmo CPF/Cartão SUS: {len(vinculos)}",
+                "",
+            ]
+
+            if exatas:
+                linhas.append("--- DUPLICATAS EXATAS / MESMO DOCUMENTO ---")
+                for idx, item in enumerate(exatas, start=1):
+                    linhas.append(f"{idx}. {item['doc_a']}")
+                    linhas.append(f"   <-> {item['doc_b']}  [{item['motivo']}]")
+                linhas.append("")
+            else:
+                linhas.append("Nenhuma duplicata exata encontrada.")
+                linhas.append("")
+
+            if vinculos:
+                linhas.append("--- DOCUMENTOS VINCULADOS AO MESMO TITULAR (CPF / CNS) ---")
+                for idx, item in enumerate(vinculos, start=1):
+                    linhas.append(f"{idx}. {item['doc_a']}")
+                    linhas.append(f"   <-> {item['doc_b']}  [{item['motivo']}]")
+
+            win = ctk.CTkToplevel(self)
+            win.title("Auditoria de Duplicidade Documental")
+            win.geometry("680x480")
+            win.configure(fg_color=PALETA["fundo_escuro"])
+            try:
+                win.transient(self.winfo_toplevel())
+                win.grab_set()
+            except Exception:
+                pass
+
+            box = ctk.CTkTextbox(
+                win,
+                font=("Consolas", 10),
+                fg_color=PALETA["console_bg"],
+                text_color=PALETA["texto_principal"],
+                border_width=1,
+                border_color=PALETA["borda_aero"],
+                corner_radius=6,
+            )
+            box.pack(fill="both", expand=True, padx=14, pady=(14, 10))
+            box.insert("1.0", "\n".join(linhas))
+            box.configure(state="disabled")
+
+            ctk.CTkButton(
+                win,
+                text="Fechar",
+                font=("Segoe UI", 10, "bold"),
+                fg_color=PALETA["botao_secundario"],
+                hover_color=PALETA["borda_aero"],
+                text_color=PALETA["texto_principal"],
+                border_width=1,
+                border_color=PALETA["borda_aero"],
+                corner_radius=5,
+                command=win.destroy,
+                width=100,
+                height=30,
+            ).pack(pady=(0, 12))
+        except Exception as e:
+            from tkinter import messagebox
+            messagebox.showerror("Erro", f"Falha na auditoria de duplicidades: {e}")

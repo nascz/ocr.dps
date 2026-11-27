@@ -52,7 +52,7 @@ class CampoExtraido:
 
 @dataclass
 class ResultadoKIE:
-    """Resultado completo da extração KIE de um documento."""
+    """Resultado completo da extração KIE e auditoria de um documento."""
     campos: Dict[str, Dict[str, Any]]
     disciplinas: List[Dict[str, Any]] = field(default_factory=list)
     score_confiabilidade: float = 0.0
@@ -60,11 +60,15 @@ class ResultadoKIE:
     provedor: str = "nenhum"
     modelo: str = ""
     latencia_ms: float = 0.0
+    extras_civis: Dict[str, str] = field(default_factory=dict)
+    alertas_auditoria: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "campos": self.campos,
             "disciplinas": self.disciplinas,
+            "extras_civis": self.extras_civis,
+            "alertas_auditoria": self.alertas_auditoria,
             "score_confiabilidade": self.score_confiabilidade,
             "precisa_revisao": self.precisa_revisao,
             "provedor": self.provedor,
@@ -291,8 +295,54 @@ Responda APENAS com o JSON."""
 # Fallback Determinístico por Regex
 # ---------------------------------------------------------------------------
 
+def _extrair_extras_e_alertas(texto: str) -> Tuple[Dict[str, str], List[str]]:
+    """Extrai identificadores civis complementares (RG, CNS, Matrícula, Naturalidade) e audita erros ópticos."""
+    extras: Dict[str, str] = {}
+    alertas: List[str] = []
+    if not texto:
+        return extras, alertas
+
+    # CNS (Cartão SUS - 15 dígitos)
+    m_cns = re.search(r"\b([12789]\d{2}\s+\d{4}\s+\d{4}\s+\d{4})\b", texto)
+    if m_cns:
+        extras["cns_sus"] = m_cns.group(1)
+
+    # Matrícula de Certidão Civil (32 dígitos em blocos)
+    m_mat = re.search(r"\b(\d{6}\s+\d{2}\s+\d{2}\s+\d{4}\s+\d\s+\d{5}\s+\d{3}\s+\d{7}(?:\s*\d{2})?)\b", texto)
+    if m_mat:
+        extras["matricula_cartorio"] = m_mat.group(1).strip()
+
+    # RG
+    m_rg = re.search(r"\b(?:RG|Registro\s+Geral)\s*[:\-]?\s*([0-9]{1,2}\.?[0-9]{3}\.?[0-9]{3}[\-0-9Xx]{0,2})\b", texto, re.IGNORECASE)
+    if m_rg:
+        extras["rg"] = m_rg.group(1).strip()
+
+    # Naturalidade
+    m_nat = re.search(r"Naturalidade(?:\s*/\s*Place\s+of\s+Birth)?\s*[:\"\-\n]+\s*([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-Za-záéíóúâêôãõç\s/\-]{3,40})", texto)
+    if m_nat:
+        nat_limpa = m_nat.group(1).splitlines()[0].strip(" :|.,-\"")
+        if len(nat_limpa) >= 3:
+            extras["naturalidade"] = nat_limpa
+
+    # Auditoria determinística de todas as datas DD/MM/AAAA no texto OCR
+    for d_cand in re.findall(r"\b\d{2}/\d{2}/\d{4}\b", texto):
+        if validar_data(d_cand) is False:
+            msg = f"Data impossível lida pelo OCR: '{d_cand}' (verificar dígito trocado)"
+            if msg not in alertas:
+                alertas.append(msg)
+
+    # Auditoria determinística de CPFs com dígito verificador inválido
+    for cpf_cand in re.findall(r"\b\d{3}[.,]\d{3}[.,]\d{3}-\d{2}\b", texto):
+        if validar_cpf(cpf_cand) is False:
+            msg = f"CPF com dígito verificador inválido: '{cpf_cand}' (revisar leitura óptica)"
+            if msg not in alertas:
+                alertas.append(msg)
+
+    return extras, alertas
+
+
 def _extrair_por_regex(texto: str, tipo: Optional[str] = None) -> Dict[str, Any]:
-    """Extração determinística simples por regex quando nenhum LLM está disponível."""
+    """Extração determinística universal (escolar + civil/cartorial) sem depender de LLM."""
     dados: Dict[str, Any] = {c: None for c in CAMPOS_ESCALARES}
     dados["tipo_documento"] = tipo
     dados["disciplinas"] = []
@@ -300,23 +350,32 @@ def _extrair_por_regex(texto: str, tipo: Optional[str] = None) -> Dict[str, Any]
     if not texto:
         return dados
 
-    # CPF
-    m_cpf = re.search(r"\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b", texto)
+    # CPF (tolerando vírgula de OCR no lugar de ponto)
+    m_cpf = re.search(r"\b\d{3}[.,]?\d{3}[.,]?\d{3}-\d{2}\b", texto)
     if m_cpf:
-        dados["cpf"] = m_cpf.group(0)
+        dados["cpf"] = m_cpf.group(0).replace(",", ".")
 
-    # Nome após rótulos comuns
+    # Nome após rótulos escolares ou civis (incluindo linha abaixo de 'Nome / Name' em RGs novos)
     m_nome = re.search(
-        r"(?:Nome(?:\s+do\s+Aluno)?|Aluno(?:\(a\))?|Estudante)\s*:\s*([^\n\r]{3,80})",
+        r"(?:Nome(?:\s+do\s+(?:Aluno|Falecido))?|Aluno(?:\(a\))?|Estudante|Paciente)\s*:\s*([^\n\r]{3,80})",
         texto,
         re.IGNORECASE,
     )
     if m_nome:
-        dados["aluno_nome"] = m_nome.group(1).strip()
+        dados["aluno_nome"] = m_nome.group(1).strip(" —-_.,")
+    else:
+        m_rg_nome = re.search(r"Nome\s*/\s*Name\s*[\r\n]+\s*([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-ZÁÉÍÓÚÂÊÔÃÕÇ\s]{5,70})", texto)
+        if m_rg_nome:
+            dados["aluno_nome"] = m_rg_nome.group(1).splitlines()[0].strip(" —-_.,")
+        else:
+            # Certidão de óbito: linha em caixa alta logo após 'CERTIDAO DE OBITO'
+            m_ob_nome = re.search(r"CERTID[ÃA]O\s+DE\s+[ÓO]BITO\s*[\r\n]+(?:[^A-Z\r\n]{0,6})([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-ZÁÉÍÓÚÂÊÔÃÕÇ\s]{6,70})", texto)
+            if m_ob_nome:
+                dados["aluno_nome"] = m_ob_nome.group(1).splitlines()[0].strip(" —-_.,")
 
-    # Data de nascimento e Data de emissão
+    # Data de nascimento (mesmo quando tem 'Date of Birth' no meio)
     m_nasc = re.search(
-        r"(?:Data\s+de\s+Nascimento|Nascimento)\s*:\s*(\d{2}[/-]\d{2}[/-]\d{2,4})",
+        r"(?:Data\s+de\s+Nascimento(?:\s*/\s*Date\s+of\s+Birth)?|Data\s+Nasc\.?|Nascimento)[^\d\n]{0,25}(\d{2}[/-]\d{2}[/-]\d{2,4})",
         texto,
         re.IGNORECASE,
     )
@@ -324,29 +383,40 @@ def _extrair_por_regex(texto: str, tipo: Optional[str] = None) -> Dict[str, Any]
         dados["data_nascimento"] = m_nasc.group(1)
 
     m_emis = re.search(
-        r"(?:Data\s+de\s+Emiss[ãa]o|Emitido\s+em)\s*:\s*(\d{2}[/-]\d{2}[/-]\d{2,4})",
+        r"(?:Data\s+de\s+Emiss[ãa]o|Expedi[çc][ãa]o|Emitido\s+em)[^\d\n]{0,15}(\d{2}[/-]\d{2}[/-]\d{2,4})",
         texto,
         re.IGNORECASE,
     )
     if m_emis:
         dados["data_emissao"] = m_emis.group(1)
     else:
-        # fallback para primeira data encontrada fora nascimento
         datas = re.findall(r"\b\d{2}/\d{2}/\d{4}\b", texto)
         for d in datas:
             if d != dados["data_nascimento"]:
                 dados["data_emissao"] = d
                 break
 
-    # Instituição, Curso e Período
+    # Instituição / Órgão Emissor, Curso e Período
     for campo, padrao in (
-        ("instituicao", r"Institui[çc][ãa]o\s*:\s*([^\n\r]{3,100})"),
+        ("instituicao", r"(?:Institui[çc][ãa]o|[ÓO]rg[ãa]o\s+(?:Emissor|Expedidor))\s*:\s*([^\n\r]{3,100})"),
         ("curso", r"Curso\s*:\s*([^\n\r]{3,80})"),
         ("periodo_letivo", r"Per[íi]odo\s+Letivo\s*:\s*([^\n\r]{2,30})"),
     ):
         m = re.search(padrao, texto, re.IGNORECASE)
         if m:
             dados[campo] = m.group(1).strip()
+
+    if not dados["instituicao"]:
+        for pad_org in (
+            r"(Secretaria\s+de\s+(?:Estado\s+de\s+)?Seguran[çc]a\s+P[úu]blica[^\n\r]{0,30})",
+            r"(Prefeitura\s+Municipal\s+de\s+[^\n\r]{3,50})",
+            r"(Universidade\s+do\s+Estado\s+de\s+Mato\s+Grosso[^\n\r]{0,30})",
+            r"(Registro\s+Civil\s+das\s+Pessoas\s+Naturais)",
+        ):
+            m_o = re.search(pad_org, texto, re.IGNORECASE)
+            if m_o:
+                dados["instituicao"] = m_o.group(1).strip()
+                break
 
     return dados
 
@@ -434,8 +504,9 @@ def _avaliar_resultado(
                 total_avaliado += 0.5
                 pontos += 0.5 if (anc_nome and anc_nota and val_nota is not False) else 0.1
 
-    score = round(pontos / total_avaliado, 3) if total_avaliado > 0 else 0.0
-    precisa_revisao = revisao_forcada or (score < 0.8) or (total_avaliado == 0)
+    extras_civis, alertas_auditoria = _extrair_extras_e_alertas(texto_ocr)
+    score = round(pontos / total_avaliado, 3) if total_avaliado > 0 else (0.75 if extras_civis else 0.0)
+    precisa_revisao = revisao_forcada or bool(alertas_auditoria) or (score < 0.8) or (total_avaliado == 0 and not extras_civis)
 
     return ResultadoKIE(
         campos=campos_avaliados,
@@ -445,6 +516,8 @@ def _avaliar_resultado(
         provedor=provedor,
         modelo=modelo,
         latencia_ms=round(latencia_ms, 2),
+        extras_civis=extras_civis,
+        alertas_auditoria=alertas_auditoria,
     )
 
 
@@ -457,14 +530,15 @@ def extrair_campos(
     tipo: Optional[str] = None,
     doc_id: Optional[int] = None,
     db_path: Optional[str] = None,
+    usar_llm: bool = True,
 ) -> ResultadoKIE:
-    """Extrai campos estruturados de documento escolar usando LLM local-first ou fallback regex."""
+    """Extrai campos estruturados de documento usando LLM local-first (se usar_llm=True) ou extrator determinístico."""
     t0 = time.perf_counter()
     dados_brutos: Optional[Dict[str, Any]] = None
     provedor = "regex"
     modelo = "deterministico"
 
-    if texto and texto.strip():
+    if usar_llm and texto and texto.strip():
         try:
             from .llm_router import completar
 

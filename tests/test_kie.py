@@ -162,3 +162,59 @@ def test_kie_fallback_regex_sem_llm(tmp_path):
     assert res.campos["aluno_nome"]["valor"] == "Maria Eduarda Ribeiro dos Santos"
     assert res.campos["data_nascimento"]["valor"] == "22/08/2002"
     assert res.campos["data_emissao"]["valor"] == "12/08/2024"
+
+
+def test_kie_auditoria_data_impossivel_e_campos_civis(tmp_path):
+    texto_rg_ruidoso = (
+        "GOVERNO FEDERAL\nSecretaria de Segurança Pública\n"
+        "Nome / Name\nCARLOS EDUARDO EXEMPLO\n"
+        "Data de Nascimento / Date of Birth\n26/63/1985\n"
+        "Naturalidade: BARRA DO BUGRES/MT\n"
+        "CNS: 708 1234 5678 9012"
+    )
+    res = kie.extrair_campos(
+        texto_rg_ruidoso,
+        tipo="rg / identidade",
+        db_path=str(tmp_path / "test_civ.db"),
+        usar_llm=False,
+    )
+    assert res.campos["aluno_nome"]["valor"] == "CARLOS EDUARDO EXEMPLO"
+    assert res.extras_civis.get("cns_sus") == "708 1234 5678 9012"
+    assert any("26/63/1985" in a for a in res.alertas_auditoria)
+    assert res.precisa_revisao is True
+
+
+def test_detector_duplicidade_exata_e_vinculo_cpf(tmp_path):
+    from codigo.database import Database
+    from codigo.duplicidade import auditar_duplicidades_acervo, verificar_duplicidade
+
+    db_file = str(tmp_path / "test_dup.db")
+    db = Database(db_file)
+
+    txt_decl = _ler_fixture("declaracao_matricula.txt")
+    id1 = db.adicionar_documento("declaracao_original.jpg", tipo="declaração de matrícula")
+    db.adicionar_texto_extraido(id1, txt_decl)
+
+    # 1. Cópia idêntica com outro nome (foto repetida de WhatsApp)
+    dup_exata = verificar_duplicidade(txt_decl, nome_arquivo_atual="declaracao_copia(1).jpg", db_path=db_file)
+    assert dup_exata["tem_duplicata_exata"] is True
+    assert dup_exata["ocorrencias"][0]["doc_id"] == id1
+
+    # 2. Documento completamente diferente mas da mesma aluna (mesmo CPF 714.829.305-79)
+    txt_outro_doc = (
+        "UNIVERSIDADE ESTADUAL\nREQUERIMENTO ACADÊMICO\n"
+        "Solicitante: Maria Eduarda Ribeiro dos Santos\n"
+        "CPF: 714.829.305-79\nSolicito aproveitamento de estudos na disciplina de Redes."
+    )
+    dup_vinc = verificar_duplicidade(txt_outro_doc, nome_arquivo_atual="requerimento.jpg", db_path=db_file)
+    assert dup_vinc["tem_vinculo_titular"] is True
+    assert dup_vinc["tem_duplicata_exata"] is False
+
+    id2 = db.adicionar_documento("declaracao_copia(1).jpg", tipo="declaração de matrícula")
+    db.adicionar_texto_extraido(id2, txt_decl)
+    id3 = db.adicionar_documento("requerimento.jpg", tipo="requerimento acadêmico")
+    db.adicionar_texto_extraido(id3, txt_outro_doc)
+
+    aud = auditar_duplicidades_acervo(db_path=db_file)
+    assert len(aud["duplicatas_exatas"]) == 1
+    assert len(aud["vinculos_titular"]) >= 1
