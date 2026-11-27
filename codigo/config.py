@@ -32,6 +32,7 @@ def load_config() -> Dict[str, Any]:
                 continue
     return {}
 
+
 def save_config(cfg: Dict[str, Any], use_appdata: bool = True) -> Optional[str]:
     """Salva arquivo de configuração JSON.
     
@@ -57,3 +58,23 @@ def save_config(cfg: Dict[str, Any], use_appdata: bool = True) -> Optional[str]:
             return path2
         except (IOError, OSError) as e:
             return None
+
+
+def get_config_value(chave: str, default: Any = None) -> Any:
+    """Obtém um valor de configuração."""
+    cfg = load_config()
+    if chave in cfg and cfg[chave] is not None:
+        return cfg[chave]
+    env_val = os.getenv(chave.upper()) or os.getenv(chave)
+    if env_val is not None:
+        return env_val
+    return default
+
+
+def get_api_key(servico: str) -> Optional[str]:
+    """Obtém a chave de API para o serviço especificado (ex: 'groq', 'deepseek', 'openai')."""
+    chave_nome = f"{servico.lower()}_api_key"
+    val = get_config_value(chave_nome)
+    if val and str(val).strip():
+        return str(val).strip()
+    return None

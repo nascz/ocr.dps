@@ -32,16 +32,16 @@ class ConversaAI:
         """
         Args:
             sessao_id: Identificador único da sessão (ex: "usuario_123", "documento_456")
-            db_path: Caminho para BD SQLite (padrão: .ocr_conversa.db)
+            db_path: Caminho para BD SQLite (padrão: .ocr_documentos.db)
             max_historico: Número máximo de mensagens a enviar como contexto (padrão: 20)
         """
         self.sessao_id = sessao_id
         self.max_historico = max_historico
         
-        # Default DB path
+        # Default DB path - unified with database.py
         if db_path is None:
             base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            db_path = os.path.join(base, '.ocr_conversa.db')
+            db_path = os.path.join(base, '.ocr_documentos.db')
         
         self.db_path = db_path
         self._criar_tabela()
@@ -253,7 +253,7 @@ class GerenciadorSessoes:
     def __init__(self, db_path: Optional[str] = None):
         if db_path is None:
             base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            db_path = os.path.join(base, '.ocr_conversa.db')
+            db_path = os.path.join(base, '.ocr_documentos.db')
         self.db_path = db_path
     
     def listar_sessoes(self) -> List[Dict]:

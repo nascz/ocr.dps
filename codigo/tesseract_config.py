@@ -8,6 +8,7 @@ and falls back gracefully if Tesseract is not installed or not found.
 """
 import os
 import shutil
+from typing import Optional, Tuple
 
 
 def find_tesseract():
@@ -37,6 +38,19 @@ def find_tesseract():
             return candidate, tessdata_dir
 
     return None, None
+
+
+def check_tesseract_installed() -> bool:
+    """Verifica se o binário do Tesseract foi localizado no sistema."""
+    cmd, _ = find_tesseract()
+    return cmd is not None
+
+
+def get_tesseract_path() -> Optional[str]:
+    """Retorna o caminho do executável do Tesseract ou None."""
+    cmd, _ = find_tesseract()
+    return cmd
+
 
 
 def apply_to_environment():

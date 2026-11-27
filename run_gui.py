@@ -1,30 +1,24 @@
-#!/usr/bin/env python3
+"""Entry point to launch the OCR GUI application.
+This script ensures that the project's package root is on sys.path
+so that relative imports inside `codigo.gui_ocr` work correctly.
+Run it with:
+    python run_gui.py
 """
-Launcher para OCR Documentos - GUI
-Execute este arquivo para abrir a interface gráfica.
+import sys
+import os
 
-Uso:
-  python run_gui.py
-"""
+# Add the project root (the directory containing the 'codigo' package) to PYTHONPATH
+project_root = os.path.abspath(os.path.dirname(__file__))
+if project_root not in sys.path:
+    sys.path.insert(0, project_root)
 
-if __name__ == "__main__":
-    try:
-        import customtkinter as ctk
-        from codigo.gui_ocr import OCRguiModerna
-        
-        print("🚀 Iniciando OCR_Documentos...")
-        root = ctk.CTk()
-        app = OCRguiModerna(root)
-        root.mainloop()
-    
-    except ImportError as e:
-        print(f"❌ Erro de importação: {e}")
-        print("\nResolva com:")
-        print("  python install.py --full")
-        exit(1)
-    
-    except Exception as e:
-        print(f"❌ Erro: {e}")
-        import traceback
-        traceback.print_exc()
-        exit(1)
+try:
+    from codigo.gui_ocr import OCRguiModerna
+    import customtkinter as ctk
+    root = ctk.CTk()
+    app = OCRguiModerna(root)
+    root.mainloop()
+except Exception as e:
+    import traceback
+    traceback.print_exc()
+    sys.exit(1)
