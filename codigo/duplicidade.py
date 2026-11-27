@@ -62,8 +62,8 @@ def extrair_identificadores_unicos(texto: str) -> Dict[str, List[str]]:
 
 
 def _get_default_db_path() -> str:
-    raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(raiz, ".ocr_documentos.db")
+    from .config import obter_raiz_projeto
+    return os.path.join(obter_raiz_projeto(), ".ocr_documentos.db")
 
 
 def _similaridade_textos(t1_norm: str, t2_norm: str) -> float:

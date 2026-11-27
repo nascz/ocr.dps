@@ -247,7 +247,11 @@ class ResultsViewer(ctk.CTkFrame):
         self.refresh()
 
     def _get_db_path(self) -> str:
-        raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        try:
+            from .config import obter_raiz_projeto
+            raiz = obter_raiz_projeto()
+        except Exception:
+            raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         return os.path.join(raiz, ".ocr_documentos.db")
 
     def _carregar_catalogo(self) -> List[Dict[str, Any]]:

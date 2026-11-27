@@ -1,6 +1,15 @@
 import os
+import sys
 import json
 from typing import Dict, Any, Optional
+
+
+def obter_raiz_projeto() -> str:
+    """Retorna o diretório raiz da aplicação (compatível com código-fonte e executável PyInstaller)."""
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 
 def _appdata_config_path():
     if os.name == 'nt':
@@ -12,8 +21,9 @@ def _appdata_config_path():
     os.makedirs(cfg_dir, exist_ok=True)
     return os.path.join(cfg_dir, 'config.json')
 
+
 def _project_config_path():
-    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = obter_raiz_projeto()
     return os.path.join(base, '.ocr_config.json')
 
 

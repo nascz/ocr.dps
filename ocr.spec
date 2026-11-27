@@ -1,28 +1,63 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec file para OCR GUI
+"""Especificação PyInstaller atualizada para distribuição portátil do Sistema OCR."""
+
+import os
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 block_cipher = None
 
-import glob
+ctk_datas, ctk_binaries, ctk_hiddenimports = collect_all("customtkinter")
+codigo_submodules = collect_submodules("codigo")
+
+datas = list(ctk_datas)
+for asset in ("app.ico", "icone_documento.png"):
+    if os.path.exists(asset):
+        datas.append((asset, "."))
+
+hiddenimports = (
+    list(ctk_hiddenimports)
+    + list(codigo_submodules)
+    + [
+        "PIL",
+        "PIL._tkinter_finder",
+        "cv2",
+        "numpy",
+        "pytesseract",
+        "sqlite3",
+        "tkinter",
+        "httpx",
+        "openai",
+        "rapidfuzz",
+        "rapidfuzz.fuzz",
+        "fitz",
+        "pypdf",
+        "deep_translator",
+    ]
+)
+
+excludedimports = [
+    "torch",
+    "torchvision",
+    "torchaudio",
+    "tensorflow",
+    "scipy",
+    "matplotlib",
+    "pandas",
+    "sentence_transformers",
+    "transformers",
+    "pytest",
+]
 
 a = Analysis(
-    ['cdigo\\ocr_launcher.py'],
-    pathex=['.'],
-    binaries=[],
-    # include all python sources from the cdigo package so the built EXE contains the latest code
-    datas=[(f, 'cdigo') for f in glob.glob('cdigo\\*.py')],
-    hiddenimports=[
-        'customtkinter',
-        'PIL',
-        'cv2',
-        'pytesseract',
-        'numpy',
-        'tkinter',
-    ],
+    ["run_gui.py"],
+    pathex=["."],
+    binaries=list(ctk_binaries),
+    datas=datas,
+    hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludedimports=[],
+    excludes=excludedimports,
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
@@ -31,25 +66,25 @@ a = Analysis(
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
+icon_path = "app.ico" if os.path.exists("app.ico") else None
+
 exe = EXE(
     pyz,
     a.scripts,
-    a.binaries,
-    a.zipfiles,
-    a.datas,
     [],
-    name='OCR_Documentos',
+    exclude_binaries=True,
+    name="OCR_Documentos",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
-    console=False,  # False = sem console, True = com console
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon='app.ico',  # Usar o ícone criado
+    icon=icon_path,
 )
 
 coll = COLLECT(
@@ -60,19 +95,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='OCR_Documentos',
+    name="OCR_Documentos",
 )
-
-import shutil
-import os
-
-# Copy EXE to project root after build
-if __name__ == '__main__':
-    dist_exe = os.path.join('cdigo', 'dist', 'OCR_Documentos', 'OCR_Documentos.exe')
-    root_exe = 'OCR_Documentos.exe'
-    if os.path.exists(dist_exe):
-        try:
-            shutil.copy2(dist_exe, root_exe)
-            print(f"\n✅ EXE copiado para: {os.path.abspath(root_exe)}")
-        except Exception as e:
-            print(f"\n⚠️ Não foi possível copiar EXE: {e}")

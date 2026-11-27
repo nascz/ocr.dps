@@ -114,7 +114,8 @@ class StatsPanel(ctk.CTkFrame):
             import os
             from .history import GerenciadorDocumentos, gerar_relatorio_estatisticas
             db_path = getattr(self.db, "db_path", None)
-            raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            from .config import obter_raiz_projeto
+            raiz = obter_raiz_projeto()
             res_dir = os.path.join(raiz, "resultados", "textos_extraidos")
             gerenciador = GerenciadorDocumentos(resultados_dir=res_dir, db_path=db_path)
             relatorio = gerar_relatorio_estatisticas(gerenciador)
@@ -335,7 +336,8 @@ class StatsPanel(ctk.CTkFrame):
             from tkinter import messagebox
             from .history import GerenciadorDocumentos
             db_path = getattr(self.db, "db_path", None)
-            raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            from .config import obter_raiz_projeto
+            raiz = obter_raiz_projeto()
             res_dir = os.path.join(raiz, "resultados", "textos_extraidos")
             gerenciador = GerenciadorDocumentos(resultados_dir=res_dir, db_path=db_path)
             res = gerenciador.reclassificar_todos(usar_ia_local=False)

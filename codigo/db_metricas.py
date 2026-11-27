@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 
 def get_db_path() -> str:
     """Retorna o caminho do banco de dados SQLite unificado."""
-    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    from .config import obter_raiz_projeto
+    base = obter_raiz_projeto()
     return os.path.join(base, ".ocr_documentos.db")
 
 

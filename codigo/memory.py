@@ -40,7 +40,8 @@ class ConversaAI:
         
         # Default DB path - unified with database.py
         if db_path is None:
-            base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            from .config import obter_raiz_projeto
+            base = obter_raiz_projeto()
             db_path = os.path.join(base, '.ocr_documentos.db')
         
         self.db_path = db_path
@@ -252,7 +253,8 @@ class GerenciadorSessoes:
     
     def __init__(self, db_path: Optional[str] = None):
         if db_path is None:
-            base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            from .config import obter_raiz_projeto
+            base = obter_raiz_projeto()
             db_path = os.path.join(base, '.ocr_documentos.db')
         self.db_path = db_path
     

@@ -42,7 +42,8 @@ class VectorStore:
             if db_path:
                 diretorio_indices = os.path.join(os.path.dirname(os.path.abspath(db_path)), ".ocr_index")
             else:
-                raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                from .config import obter_raiz_projeto
+                raiz = obter_raiz_projeto()
                 diretorio_indices = os.path.join(raiz, ".ocr_index")
 
         self.diretorio_indices = diretorio_indices

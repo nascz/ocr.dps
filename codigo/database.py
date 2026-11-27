@@ -36,7 +36,8 @@ class Database:
             db_path: Caminho do BD (padrão: .ocr_documentos.db na raiz)
         """
         if db_path is None:
-            base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            from .config import obter_raiz_projeto
+            base = obter_raiz_projeto()
             db_path = os.path.join(base, '.ocr_documentos.db')
         
         self.db_path = db_path

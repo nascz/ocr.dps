@@ -59,7 +59,8 @@ class OCRguiModerna:
         self.criar_interface()
     
     def _resolve_paths(self):
-        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        from .config import obter_raiz_projeto
+        project_root = obter_raiz_projeto()
         exe_cwd = os.getcwd()
         
         cmd_imagens_dir = sys.argv[1] if len(sys.argv) > 1 else None

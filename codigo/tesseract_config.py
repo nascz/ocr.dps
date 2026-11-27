@@ -1,29 +1,35 @@
 """
-tesseract_config.py
-Helper that detects a Tesseract installation on Windows and returns sensible defaults
-for pytesseract.pytesseract.tesseract_cmd and the TESSDATA_PREFIX path.
+Detecção centralizada do motor Tesseract OCR no Windows (Portátil + Sistema).
 
-This centralizes detection so both `main.py` and `ocr_funcoes.py` use the same logic
-and falls back gracefully if Tesseract is not installed or not found.
+Ordem de prioridade:
+1. Pasta portátil './tesseract/tesseract.exe' ao lado do executável/projeto (zero instalação).
+2. Variável PATH do sistema operacional.
+3. Diretórios padrão de instalação no Windows (Program Files / AppData).
 """
 import os
 import shutil
+import sys
 from typing import Optional, Tuple
 
 
-def find_tesseract():
-    """Return a tuple (tesseract_cmd, tessdata_dir).
+def _raiz_aplicacao() -> str:
+    if getattr(sys, "frozen", False):
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-    Looks for a tesseract binary in common locations on Windows and in PATH.
-    If none found returns (None, None).
-    """
-    # Check PATH first
+
+def find_tesseract() -> Tuple[Optional[str], Optional[str]]:
+    """Retorna (tesseract_cmd, tessdata_dir) priorizando versão portátil embutida."""
+    raiz = _raiz_aplicacao()
+    candidates = [
+        os.path.join(raiz, "tesseract", "tesseract.exe"),
+        os.path.join(raiz, "_internal", "tesseract", "tesseract.exe"),
+    ]
+
     path_from_which = shutil.which("tesseract")
-    candidates = []
     if path_from_which:
         candidates.append(path_from_which)
 
-    # Common installed locations on Windows
     candidates += [
         r"C:\Program Files\Tesseract-OCR\tesseract.exe",
         r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
@@ -32,16 +38,15 @@ def find_tesseract():
 
     for candidate in candidates:
         if candidate and os.path.exists(candidate):
-            # tessdata is usually under the same parent directory
-            tesseract_dir = os.path.dirname(candidate)
+            tesseract_dir = os.path.dirname(os.path.abspath(candidate))
             tessdata_dir = os.path.join(tesseract_dir, "tessdata")
-            return candidate, tessdata_dir
+            return os.path.abspath(candidate), tessdata_dir
 
     return None, None
 
 
 def check_tesseract_installed() -> bool:
-    """Verifica se o binário do Tesseract foi localizado no sistema."""
+    """Verifica se o binário do Tesseract foi localizado (portátil ou instalado)."""
     cmd, _ = find_tesseract()
     return cmd is not None
 
@@ -52,25 +57,18 @@ def get_tesseract_path() -> Optional[str]:
     return cmd
 
 
-
-def apply_to_environment():
-    """Attempt to set the environment and return a message explaining what was configured.
-
-    This function is intended to be imported and run at module import time by the
-    project's entry points so they adapt to the local machine.
-    """
+def apply_to_environment() -> Tuple[Optional[str], Optional[str]]:
+    """Configura pytesseract e TESSDATA_PREFIX automaticamente para o ambiente atual."""
     tesseract_cmd, tessdata_dir = find_tesseract()
 
     if tesseract_cmd:
-        # Set the Tesseract executable for pytesseract if available
         try:
             import pytesseract
             pytesseract.pytesseract.tesseract_cmd = tesseract_cmd
         except Exception:
-            # If pytesseract isn't installed yet we do not raise here
             pass
 
     if tessdata_dir and os.path.isdir(tessdata_dir):
-        os.environ.setdefault("TESSDATA_PREFIX", tessdata_dir)
+        os.environ["TESSDATA_PREFIX"] = tessdata_dir
 
     return tesseract_cmd, os.environ.get("TESSDATA_PREFIX")
