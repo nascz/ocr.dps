@@ -56,7 +56,6 @@ class OCRguiModerna:
         self.gerenciador = GerenciadorDocumentos(self.resultados_dir)
         self.imagens_selecionadas = set()
         self.imagens_lista = []
-        self._pulse_pos = 0
         self._logo_header_img = None
         try:
             from .config import obter_raiz_projeto
@@ -105,20 +104,6 @@ class OCRguiModerna:
         )
         header.pack(fill="x", padx=0, pady=0)
         header.pack_propagate(False)
-
-        # Linha animada de pulso scanner (2px, leve e estilizada) abaixo do cabeçalho
-        import tkinter as tk
-        self._pulse_canvas = tk.Canvas(
-            self.main_frame,
-            height=2,
-            bg=PALETA["borda_aero"],
-            highlightthickness=0,
-            bd=0,
-        )
-        self._pulse_canvas.pack(fill="x", padx=0, pady=0)
-        self._pulse_bar = self._pulse_canvas.create_rectangle(0, 0, 140, 2, fill=PALETA["accent"], outline="")
-        self._pulse_bar2 = self._pulse_canvas.create_rectangle(140, 0, 200, 2, fill=PALETA["botao_primario"], outline="")
-        self._iniciar_animacao_fundo()
         
         # Frame interno para comportar logo, título e controles
         header_content = ctk.CTkFrame(header, fg_color="transparent")
@@ -134,7 +119,10 @@ class OCRguiModerna:
             logo_p = os.path.join(obter_raiz_projeto(), "assets", "logo_ocr.png")
             if os.path.exists(logo_p):
                 pil_logo = Image.open(logo_p).convert("RGBA")
-                self._logo_header_img = ctk.CTkImage(light_image=pil_logo, dark_image=pil_logo, size=(48, 48))
+                ratio = pil_logo.width / float(max(pil_logo.height, 1))
+                h_logo = 44
+                w_logo = max(44, int(h_logo * ratio))
+                self._logo_header_img = ctk.CTkImage(light_image=pil_logo, dark_image=pil_logo, size=(w_logo, h_logo))
                 ctk.CTkLabel(left_header, image=self._logo_header_img, text="").pack(side="left", padx=(0, 12))
         except Exception:
             pass
@@ -346,20 +334,6 @@ class OCRguiModerna:
         self.abas = {}
         self.mudar_aba("processar")
     
-    def _iniciar_animacao_fundo(self):
-        """Anima um pulso de scanner suave (2px) abaixo do cabeçalho com consumo mínimo de CPU."""
-        try:
-            if not self.root.winfo_exists():
-                return
-            larg = max(self._pulse_canvas.winfo_width(), 900)
-            self._pulse_pos = (self._pulse_pos + 10) % (larg + 220)
-            x0 = self._pulse_pos - 220
-            self._pulse_canvas.coords(self._pulse_bar, x0, 0, x0 + 150, 2)
-            self._pulse_canvas.coords(self._pulse_bar2, x0 + 150, 0, x0 + 220, 2)
-            self.root.after(45, self._iniciar_animacao_fundo)
-        except Exception:
-            pass
-
     def _alterar_escala_ui(self, escolha: str):
         """Ajusta dinamicamente a escala dos widgets (100% / 115% / 130%) e persiste na config."""
         mapa = {"100%": 1.0, "115%": 1.15, "130%": 1.30}
