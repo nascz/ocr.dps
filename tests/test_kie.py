@@ -218,3 +218,79 @@ def test_detector_duplicidade_exata_e_vinculo_cpf(tmp_path):
     aud = auditar_duplicidades_acervo(db_path=db_file)
     assert len(aud["duplicatas_exatas"]) == 1
     assert len(aud["vinculos_titular"]) >= 1
+
+
+def test_exportacao_planilha_kie_e_organizar_por_classe(tmp_path):
+    import csv
+    from codigo.database import Database
+    from codigo.exportacao import exportar_lote_planilha, organizar_por_classe, sanitizar_nome_pasta
+
+    assert sanitizar_nome_pasta("Histórico Escolar") == "historico_escolar"
+    assert sanitizar_nome_pasta("RG / Identidade") == "rg_identidade"
+    assert sanitizar_nome_pasta("") == "outros"
+
+    db_file = str(tmp_path / "test_export.db")
+    db = Database(db_file)
+
+    img_dir = tmp_path / "imagens"
+    res_dir = tmp_path / "resultados"
+    img_dir.mkdir()
+    res_dir.mkdir()
+
+    arq1 = img_dir / "hist_aluno.png"
+    arq1.write_bytes(b"PNG_FAKE_1")
+    arq2 = img_dir / "rg_aluno.png"
+    arq2.write_bytes(b"PNG_FAKE_2")
+
+    txt_hist = _ler_fixture("historico_escolar.txt")
+    txt_rg = (
+        "REPUBLICA FEDERATIVA DO BRASIL\n"
+        "CARTEIRA DE IDENTIDADE\n"
+        "Nome / Name\n"
+        "PAULO HENRIQUE FICTICIO\n"
+        "Data de Nascimento / Date of Birth\n"
+        "12/04/1995\n"
+        "CPF: 529.982.247-25\n"
+    )
+
+    id1 = db.adicionar_documento("hist_aluno.png", tipo="histórico escolar", precisao=94.5, caminho_arquivo=str(arq1))
+    db.adicionar_texto_extraido(id1, txt_hist, confianca_ocr=94.5)
+
+    id2 = db.adicionar_documento("rg_aluno.png", tipo="rg / identidade", precisao=91.0, caminho_arquivo=str(arq2))
+    db.adicionar_texto_extraido(id2, txt_rg, confianca_ocr=91.0)
+
+    # 1) Planilha KIE (CSV UTF-8-BOM com ;)
+    csv_out = res_dir / "planilha_kie.csv"
+    res_csv = exportar_lote_planilha(str(csv_out), db_path=db_file)
+    assert res_csv["total_linhas"] == 2
+    assert csv_out.exists()
+
+    with open(csv_out, "r", encoding="utf-8-sig", newline="") as f:
+        linhas = list(csv.reader(f, delimiter=";"))
+
+    assert len(linhas) == 3
+    assert linhas[0][:5] == ["ID", "Arquivo", "Classe", "Macro_Categoria", "Confianca_OCR"]
+    assert "CPF_Valido" in linhas[0]
+    assert linhas[1][1] == "hist_aluno.png"
+    assert linhas[2][1] == "rg_aluno.png"
+    assert "529.982.247-25" in linhas[2]
+
+    # 2) Organização automática por classe (sem remover originais)
+    pasta_org = tmp_path / "organizado"
+    res_org = organizar_por_classe(
+        str(pasta_org),
+        db_path=db_file,
+        pasta_origem_imagens=str(img_dir),
+        pasta_resultados=str(res_dir),
+    )
+    assert res_org["documentos_organizados"] == 2
+    assert "historico_escolar" in res_org["pastas_criadas"]
+    assert "rg_identidade" in res_org["pastas_criadas"]
+
+    assert (pasta_org / "historico_escolar" / "hist_aluno.png").exists()
+    assert (pasta_org / "historico_escolar" / "hist_aluno_texto.txt").exists()
+    assert (pasta_org / "rg_identidade" / "rg_aluno.png").exists()
+    assert (pasta_org / "rg_identidade" / "rg_aluno_texto.txt").exists()
+    # Originais permanecem intactos
+    assert arq1.exists()
+    assert arq2.exists()

@@ -325,23 +325,41 @@ def processar_imagem_completo(
             logger.error("Arquivo não encontrado: %s", caminho_completo)
             return None
 
-        # Despacho para outros motores (A2) se fornecido e disponível
-        if motor and motor.lower() != "tesseract":
+        # Despacho para outros motores (A2 / Visão Multimodal Local) se fornecido e disponível
+        motor_key = (motor or "").strip().lower().replace(" ", "_")
+        if motor_key and motor_key != "tesseract":
             try:
                 from .ocr_engines import MOTORES
-                motor_inst = MOTORES.get(motor.lower())
+                motor_inst = MOTORES.get(motor_key)
                 if motor_inst and motor_inst.disponivel():
-                    from .preprocessamento import preprocessar_para_ocr
-                    res_prep = preprocessar_para_ocr(caminho_completo)
-                    img_alvo = res_prep["cinza_normalizada"]
+                    pre_analise_m: Dict[str, object] = {}
+                    tempos: Dict[str, float] = {}
+                    if motor_key == "ollama_vision":
+                        from PIL import ImageOps
+                        with Image.open(caminho_completo) as im_raw:
+                            img_alvo = ImageOps.exif_transpose(im_raw).convert("RGB")
+                        try:
+                            import cv2
+                            from .preprocessamento import pre_analisar_imagem
+                            img_cv = cv2.imread(caminho_completo)
+                            if img_cv is not None:
+                                pre_analise_m = pre_analisar_imagem(img_cv)
+                        except Exception:
+                            pass
+                    else:
+                        from .preprocessamento import preprocessar_para_ocr
+                        res_prep = preprocessar_para_ocr(caminho_completo)
+                        img_alvo = res_prep["cinza_normalizada"]
+                        tempos = dict(res_prep.get("info", {}).get("tempos_ms", {}))
+                        pre_analise_m = res_prep.get("info", {}).get("pre_analise", {})
+
                     res_m = motor_inst.reconhecer(img_alvo)
-                    tempos = dict(res_prep.get("info", {}).get("tempos_ms", {}))
                     tempos["ocr"] = res_m.tempo_ms
                     tempos["total"] = round(tempos.get("total_preprocessamento", 0.0) + res_m.tempo_ms, 1)
                     texto_m = limpar_texto_ocr(res_m.texto)
                     diag_m: Dict[str, object] = {
-                        "pre_analise": res_prep.get("info", {}).get("pre_analise", {}),
-                        "motor": motor.lower(),
+                        "pre_analise": pre_analise_m,
+                        "motor": motor_key,
                     }
                     if colaborar_ia and texto_m:
                         from .verificacao import avaliar, revisar_linhas_com_ia
@@ -349,14 +367,27 @@ def processar_imagem_completo(
                         texto_m, info_rev = revisar_linhas_com_ia(texto_m, av_m.get("linhas_suspeitas"))
                         diag_m["verificacao"] = av_m
                         diag_m["revisao_ia"] = info_rev
+                    try:
+                        from . import metricas
+                        metricas.registrar(
+                            etapa="ocr",
+                            provedor=motor_key,
+                            latencia_ms=res_m.tempo_ms,
+                            status="ok" if texto_m else "vazio",
+                            extra={"confianca": res_m.confianca},
+                        )
+                    except Exception:
+                        pass
                     return ResultadoOCR(
                         texto=texto_m,
                         confianca_ocr=round(res_m.confianca, 2),
                         tempos_ms=tempos,
                         diagnostico=diag_m,
                     )
+                else:
+                    logger.info("Motor %s indisponível no momento; usando fallback Tesseract.", motor_key)
             except Exception as e_motor:
-                logger.debug("Motor %s indisponível: %s, usando Tesseract", motor, e_motor)
+                logger.debug("Motor %s indisponível: %s, usando Tesseract", motor_key, e_motor)
 
         config = '--oem 3 --psm 3 -l por+eng'
         tempos_ms: Dict[str, float] = {}

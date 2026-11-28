@@ -9,7 +9,10 @@ Dependências opcionais devem ser declaradas em requirements-ocr-extra.txt.
 """
 from __future__ import annotations
 
+import base64
+import io
 import logging
+import os
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -276,8 +279,135 @@ class MotorPaddleOCR(MotorOCR):
         )
 
 
+class MotorOllamaVision(MotorOCR):
+    """Motor de OCR multimodal local via Ollama (/api/chat com imagens)."""
+
+    nome = "ollama_vision"
+    MODELOS_VISAO = (
+        "qwen2.5vl",
+        "qwen2-vl",
+        "llama3.2-vision",
+        "llava",
+        "minicpm-v",
+        "moondream",
+        "gemma3",
+        "bakllava",
+    )
+
+    def _obter_host(self) -> str:
+        host = None
+        try:
+            from .config import get_config_value
+            host = get_config_value("ollama_host")
+        except Exception:
+            host = None
+        if not host:
+            host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+        return str(host).strip().rstrip("/")
+
+    def _detectar_modelo_visao(self) -> Optional[str]:
+        modelo_cfg: Optional[str] = None
+        try:
+            from .config import get_config_value
+            modelo_cfg = get_config_value("ollama_vision_model")
+        except Exception:
+            modelo_cfg = None
+        if not modelo_cfg:
+            modelo_cfg = os.getenv("OLLAMA_VISION_MODEL")
+
+        host = self._obter_host()
+        try:
+            import httpx
+            resp = httpx.get(f"{host}/api/tags", timeout=2.0)
+            if resp.status_code != 200:
+                return None
+            dados = resp.json() if hasattr(resp, "json") else {}
+            modelos = [str(m.get("name") or "") for m in dados.get("models", []) if isinstance(m, dict)]
+        except Exception as e:
+            logger.debug("Ollama Vision indisponível ao consultar /api/tags: %s", e)
+            return None
+
+        if modelo_cfg and str(modelo_cfg).strip():
+            alvo = str(modelo_cfg).strip()
+            return alvo
+
+        for nome_modelo in modelos:
+            low = nome_modelo.lower()
+            if any(low.startswith(pref) for pref in self.MODELOS_VISAO):
+                return nome_modelo
+        return None
+
+    def disponivel(self) -> bool:
+        return bool(self._detectar_modelo_visao())
+
+    def reconhecer(self, img: Image.Image) -> ResultadoMotor:
+        modelo = self._detectar_modelo_visao()
+        if not modelo:
+            raise RuntimeError(
+                "Nenhum modelo de visao instalado no Ollama. Rode: ollama pull qwen2.5vl:3b"
+            )
+
+        t0 = time.perf_counter()
+        img_rgb = img.convert("RGB")
+        w, h = img_rgb.size
+        lado_max = max(w, h, 1)
+        if lado_max > 1600:
+            escala = 1600.0 / float(lado_max)
+            img_rgb = img_rgb.resize(
+                (max(1, int(w * escala)), max(1, int(h * escala))),
+                Image.Resampling.LANCZOS,
+            )
+
+        buf = io.BytesIO()
+        img_rgb.save(buf, format="JPEG", quality=90)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        payload: Dict[str, Any] = {
+            "model": modelo,
+            "stream": False,
+            "options": {"temperature": 0.0, "num_predict": 1800},
+            "messages": [
+                {
+                    "role": "user",
+                    "content": (
+                        "Transcreva FIELMENTE todo o texto visivel nesta imagem de documento em portugues, "
+                        "mantendo a ordem das linhas, numeros, CPFs, datas e nomes exatamente como aparecem. "
+                        "Nao invente, nao resuma e nao adicione comentarios extras. "
+                        "Retorne apenas o texto transcrito."
+                    ),
+                    "images": [b64],
+                }
+            ],
+        }
+        if "qwen3" in modelo.lower():
+            payload["think"] = False
+
+        import httpx
+        host = self._obter_host()
+        resp = httpx.post(f"{host}/api/chat", json=payload, timeout=90.0)
+        resp.raise_for_status()
+        data = resp.json() if hasattr(resp, "json") else {}
+        texto = str((data.get("message") or {}).get("content") or "").strip()
+
+        confianca = 92.0 if texto else 0.0
+        tempo_ms = round((time.perf_counter() - t0) * 1000, 1)
+        palavras = [
+            {"texto": p, "conf": confianca, "bbox": [0, 0, 0, 0]}
+            for p in texto.split()
+        ]
+
+        return ResultadoMotor(
+            texto=texto,
+            confianca=confianca,
+            tempo_ms=tempo_ms,
+            tempo_carga_ms=0.0,
+            palavras=palavras,
+        )
+
+
 MOTORES: Dict[str, MotorOCR] = {
     "tesseract": MotorTesseract(),
+    "ollama_vision": MotorOllamaVision(),
     "easyocr": MotorEasyOCR(),
     "paddleocr": MotorPaddleOCR(),
 }

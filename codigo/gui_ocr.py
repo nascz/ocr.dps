@@ -755,8 +755,34 @@ class OCRguiModerna:
             corner_radius=5,
             command=lambda: exportar_para_csv(self.gerenciador, self.resultados_dir) and messagebox.showinfo("Exportado", f"CSV salvo em:\n{self.resultados_dir}"),
             height=32,
-            width=110
-        ).pack(side="left", padx=4)
+            width=96
+        ).pack(side="left", padx=3)
+
+        ctk.CTkButton(
+            filter_frame,
+            text="Planilha KIE",
+            font=("Segoe UI", 10, "bold"),
+            fg_color=PALETA["botao_primario"],
+            hover_color=PALETA["botao_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            command=self.exportar_planilha_kie,
+            height=32,
+            width=100
+        ).pack(side="left", padx=3)
+
+        ctk.CTkButton(
+            filter_frame,
+            text="Organizar Pastas",
+            font=("Segoe UI", 10, "bold"),
+            fg_color=PALETA["botao_cyan"],
+            hover_color=PALETA["botao_cyan_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            command=self.organizar_pastas_por_classe,
+            height=32,
+            width=120
+        ).pack(side="left", padx=3)
 
         ctk.CTkButton(
             filter_frame,
@@ -770,8 +796,8 @@ class OCRguiModerna:
             corner_radius=5,
             command=self.exibir_relatorio_estatisticas,
             height=32,
-            width=95
-        ).pack(side="left", padx=4)
+            width=82
+        ).pack(side="left", padx=3)
         
         # Tabela de histórico
         self.texto_historico = scrolledtext.ScrolledText(
@@ -930,6 +956,52 @@ class OCRguiModerna:
             )
         except Exception as e:
             messagebox.showerror("Erro", f"Erro ao reclassificar: {e}")
+
+    def exportar_planilha_kie(self):
+        """Exporta planilha CSV consolidada com campos KIE e auditoria de todos os documentos."""
+        try:
+            from .exportacao import exportar_lote_planilha
+
+            os.makedirs(self.resultados_dir, exist_ok=True)
+            destino = os.path.join(self.resultados_dir, "planilha_kie_consolidada.csv")
+            db_path = getattr(getattr(self.gerenciador, "db", None), "db_path", None)
+            res = exportar_lote_planilha(destino, db_path=db_path)
+            messagebox.showinfo(
+                "Planilha KIE Exportada",
+                f"Total exportado: {res['total_linhas']} documento(s)\n"
+                f"Arquivo salvo em:\n{res['caminho']}",
+            )
+        except Exception as e:
+            messagebox.showerror("Erro", f"Erro ao exportar planilha KIE: {e}")
+
+    def organizar_pastas_por_classe(self):
+        """Organiza cópias dos documentos e textos em subpastas pela classe detectada."""
+        try:
+            from .exportacao import organizar_por_classe
+
+            destino = filedialog.askdirectory(
+                initialdir=self.resultados_dir,
+                title="Selecione a pasta de destino para organizar por classe",
+            )
+            if not destino:
+                return
+
+            db_path = getattr(getattr(self.gerenciador, "db", None), "db_path", None)
+            res = organizar_por_classe(
+                destino,
+                db_path=db_path,
+                pasta_origem_imagens=self.imagens_dir,
+                pasta_resultados=self.resultados_dir,
+            )
+            messagebox.showinfo(
+                "Organização Concluída",
+                f"Documentos organizados: {res['documentos_organizados']}\n"
+                f"Arquivos copiados: {res['arquivos_copiados']}\n"
+                f"Subpastas criadas ({len(res['pastas_criadas'])}): {', '.join(res['pastas_criadas'][:8])}\n\n"
+                f"Destino: {res['pasta_destino']}",
+            )
+        except Exception as e:
+            messagebox.showerror("Erro", f"Erro ao organizar pastas: {e}")
 
     def _formatar_linhas_historico(self, documentos):
         header = f"{'ID':<5} {'Arquivo':<34} {'Classe Detectada':<26} {'Conf.':<8} {'Data Processamento':<20}\n"

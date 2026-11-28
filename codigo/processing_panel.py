@@ -108,8 +108,14 @@ class ProcessingPanel(ctk.CTkFrame):
             text_color=PALETA["texto_secundario"],
         ).pack(side="left", padx=(10, 4), pady=6)
 
-        motores_disp = [m.capitalize() if m != "easyocr" else "EasyOCR" for m in listar_disponiveis()]
-        opcoes_menu = ["Tesseract", "EasyOCR", "PaddleOCR"]
+        mapa_nomes = {
+            "tesseract": "Tesseract",
+            "ollama_vision": "Ollama Vision",
+            "easyocr": "EasyOCR",
+            "paddleocr": "PaddleOCR",
+        }
+        motores_disp = [mapa_nomes.get(m, m.capitalize()) for m in listar_disponiveis()]
+        opcoes_menu = ["Tesseract", "Ollama Vision", "EasyOCR", "PaddleOCR"]
         self.motor_menu = ctk.CTkOptionMenu(
             opts_bar,
             values=opcoes_menu,
@@ -120,7 +126,7 @@ class ProcessingPanel(ctk.CTkFrame):
             button_hover_color=PALETA["botao_primario"],
             dropdown_fg_color=PALETA["fundo_escuro"],
             dropdown_text_color=PALETA["texto_principal"],
-            width=110,
+            width=130,
             height=24,
             corner_radius=4,
         )
@@ -309,7 +315,7 @@ class ProcessingPanel(ctk.CTkFrame):
         ext = os.path.splitext(nome_arquivo)[1].lower()
         usar_colab_ia = bool(self.colaborar_ia_var.get())
         usar_classif_ia = bool(self.classif_ia_var.get())
-        motor_escolhido = (self.motor_var.get() or "tesseract").lower()
+        motor_escolhido = (self.motor_var.get() or "tesseract").strip().lower().replace(" ", "_")
 
         tamanho_bytes = os.path.getsize(caminho_completo) if os.path.exists(caminho_completo) else 0
 
@@ -398,6 +404,13 @@ class ProcessingPanel(ctk.CTkFrame):
         self._limpar_terminal()
         total = len(lista_arquivos)
         self._append(f"Iniciando pipeline para {total} documento(s)...\n\n", "titulo")
+        motor_key = (self.motor_var.get() or "tesseract").strip().lower().replace(" ", "_")
+        if motor_key == "ollama_vision" and "ollama_vision" not in listar_disponiveis():
+            self._append(
+                "[AVISO] Motor Ollama Vision indisponivel (nenhum modelo de visao instalado). "
+                "Rode no terminal: ollama pull qwen2.5vl:3b — usando fallback Tesseract.\n\n",
+                "aviso",
+            )
         self.processando = True
         self.progress.set(0.0)
         self.btn_selected.configure(state="disabled")

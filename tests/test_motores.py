@@ -6,6 +6,7 @@ from codigo import ocr_engines, verificacao
 
 def test_motores_registrados_e_disponibilidade():
     assert "tesseract" in ocr_engines.MOTORES
+    assert "ollama_vision" in ocr_engines.MOTORES
     assert "easyocr" in ocr_engines.MOTORES
     assert "paddleocr" in ocr_engines.MOTORES
 
@@ -14,6 +15,61 @@ def test_motores_registrados_e_disponibilidade():
     # Motores ausentes não devem quebrar disponivel()
     for motor in ocr_engines.MOTORES.values():
         assert isinstance(motor.disponivel(), bool)
+
+
+def test_motor_ollama_vision_disponibilidade_e_reconhecimento(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+    from PIL import Image
+    import httpx
+
+    motor = ocr_engines.MotorOllamaVision()
+
+    # 1) Apenas modelo textual -> disponivel() deve retornar False
+    resp_sem_visao = MagicMock()
+    resp_sem_visao.status_code = 200
+    resp_sem_visao.json.return_value = {"models": [{"name": "qwen2.5:3b"}]}
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: resp_sem_visao)
+    assert motor.disponivel() is False
+
+    # 2) Modelo de visao instalado -> disponivel() retorna True
+    resp_com_visao = MagicMock()
+    resp_com_visao.status_code = 200
+    resp_com_visao.json.return_value = {"models": [{"name": "qwen2.5vl:3b"}]}
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: resp_com_visao)
+    assert motor.disponivel() is True
+
+    # 3) Erro de rede -> disponivel() retorna False sem levantar excecao
+    def _falha_rede(*a, **kw):
+        raise RuntimeError("Conexao recusada")
+
+    monkeypatch.setattr(httpx, "get", _falha_rede)
+    assert motor.disponivel() is False
+
+    # 4) Reconhecimento completo com HTTP mockado
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: resp_com_visao)
+    captura_post = {}
+
+    def _fake_post(url, json=None, timeout=None, **kw):
+        captura_post["url"] = url
+        captura_post["payload"] = json
+        resp_p = MagicMock()
+        resp_p.status_code = 200
+        resp_p.raise_for_status.return_value = None
+        resp_p.json.return_value = {
+            "message": {"content": "DECLARACAO DE MATRICULA\nAluno: Carlos Teste"}
+        }
+        return resp_p
+
+    monkeypatch.setattr(httpx, "post", _fake_post)
+    img = Image.new("RGB", (400, 200), color=(255, 255, 255))
+    res = motor.reconhecer(img)
+
+    assert "DECLARACAO DE MATRICULA" in res.texto
+    assert res.confianca == 92.0
+    assert captura_post["url"].endswith("/api/chat")
+    assert captura_post["payload"]["model"] == "qwen2.5vl:3b"
+    assert len(captura_post["payload"]["messages"][0]["images"]) == 1
 
 
 def test_verificacao_texto_limpo_com_palavras_conf():
