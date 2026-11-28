@@ -56,6 +56,15 @@ class OCRguiModerna:
         self.gerenciador = GerenciadorDocumentos(self.resultados_dir)
         self.imagens_selecionadas = set()
         self.imagens_lista = []
+        self._pulse_pos = 0
+        self._logo_header_img = None
+        try:
+            from .config import obter_raiz_projeto
+            ico_p = os.path.join(obter_raiz_projeto(), "app.ico")
+            if os.path.exists(ico_p):
+                self.root.iconbitmap(ico_p)
+        except Exception:
+            pass
         self.criar_interface()
     
     def _resolve_paths(self):
@@ -88,7 +97,7 @@ class OCRguiModerna:
         # Cabeçalho escuro com borda sutil 1px
         header = ctk.CTkFrame(
             self.main_frame,
-            height=68,
+            height=72,
             fg_color=PALETA["header"],
             corner_radius=0,
             border_width=1,
@@ -96,45 +105,107 @@ class OCRguiModerna:
         )
         header.pack(fill="x", padx=0, pady=0)
         header.pack_propagate(False)
+
+        # Linha animada de pulso scanner (2px, leve e estilizada) abaixo do cabeçalho
+        import tkinter as tk
+        self._pulse_canvas = tk.Canvas(
+            self.main_frame,
+            height=2,
+            bg=PALETA["borda_aero"],
+            highlightthickness=0,
+            bd=0,
+        )
+        self._pulse_canvas.pack(fill="x", padx=0, pady=0)
+        self._pulse_bar = self._pulse_canvas.create_rectangle(0, 0, 140, 2, fill=PALETA["accent"], outline="")
+        self._pulse_bar2 = self._pulse_canvas.create_rectangle(140, 0, 200, 2, fill=PALETA["botao_primario"], outline="")
+        self._iniciar_animacao_fundo()
         
-        # Frame interno para comportar título e botão de atualização
+        # Frame interno para comportar logo, título e controles
         header_content = ctk.CTkFrame(header, fg_color="transparent")
-        header_content.pack(fill="both", expand=True, padx=20, pady=10)
+        header_content.pack(fill="both", expand=True, padx=18, pady=8)
         
-        # Lado esquerdo: Título
+        # Lado esquerdo: Logo + Título
         left_header = ctk.CTkFrame(header_content, fg_color="transparent")
         left_header.pack(side="left", fill="y")
+
+        try:
+            from PIL import Image
+            from .config import obter_raiz_projeto
+            logo_p = os.path.join(obter_raiz_projeto(), "assets", "logo_ocr.png")
+            if os.path.exists(logo_p):
+                pil_logo = Image.open(logo_p).convert("RGBA")
+                self._logo_header_img = ctk.CTkImage(light_image=pil_logo, dark_image=pil_logo, size=(48, 48))
+                ctk.CTkLabel(left_header, image=self._logo_header_img, text="").pack(side="left", padx=(0, 12))
+        except Exception:
+            pass
+
+        title_col = ctk.CTkFrame(left_header, fg_color="transparent")
+        title_col.pack(side="left", fill="y")
         
         title_label = ctk.CTkLabel(
-            left_header,
+            title_col,
             text="SISTEMA OCR",
-            font=("Segoe UI", 20, "bold"),
+            font=("Segoe UI", 21, "bold"),
             text_color=PALETA["accent"]
         )
         title_label.pack(anchor="w")
         
         subtitle_label = ctk.CTkLabel(
-            left_header,
+            title_col,
             text="Pré-Análise Óptica, Classificação Multiclasse e RAG Local-First",
             font=("Segoe UI", 10),
             text_color=PALETA["texto_secundario"]
         )
         subtitle_label.pack(anchor="w")
         
-        # Lado direito: Badge IA Local + Versão + Botão Update alinhados
+        # Lado direito: Badge IA Local + Escala UI + Botão Update + Versão
         right_header = ctk.CTkFrame(header_content, fg_color="transparent")
         right_header.pack(side="right", fill="y")
 
         top_right_row = ctk.CTkFrame(right_header, fg_color="transparent")
-        top_right_row.pack(anchor="e", pady=(6, 0))
+        top_right_row.pack(anchor="e", pady=(10, 0))
 
         self.lbl_llm_status = ctk.CTkLabel(
             top_right_row,
             text="IA Local: verificando...",
-            font=("Consolas", 9, "bold"),
+            font=("Consolas", 10, "bold"),
             text_color=PALETA["texto_secundario"],
         )
         self.lbl_llm_status.pack(side="left", padx=(0, 12))
+
+        ctk.CTkLabel(
+            top_right_row,
+            text="Escala:",
+            font=("Segoe UI", 9),
+            text_color=PALETA["texto_secundario"],
+        ).pack(side="left", padx=(0, 4))
+
+        self.escala_menu = ctk.CTkOptionMenu(
+            top_right_row,
+            values=["100%", "115%", "130%"],
+            command=self._alterar_escala_ui,
+            font=("Segoe UI", 9),
+            fg_color=PALETA["botao_secundario"],
+            button_color=PALETA["borda_aero"],
+            button_hover_color=PALETA["botao_primario"],
+            dropdown_fg_color=PALETA["fundo_escuro"],
+            dropdown_text_color=PALETA["texto_principal"],
+            width=74,
+            height=26,
+            corner_radius=5,
+        )
+        try:
+            from .config import get_config_value
+            esc_val = float(get_config_value("ui_scale", 1.05))
+            if esc_val >= 1.25:
+                self.escala_menu.set("130%")
+            elif esc_val >= 1.10:
+                self.escala_menu.set("115%")
+            else:
+                self.escala_menu.set("100%")
+        except Exception:
+            self.escala_menu.set("100%")
+        self.escala_menu.pack(side="left", padx=(0, 10))
 
         self.update_btn = ctk.CTkButton(
             top_right_row,
@@ -275,13 +346,50 @@ class OCRguiModerna:
         self.abas = {}
         self.mudar_aba("processar")
     
+    def _iniciar_animacao_fundo(self):
+        """Anima um pulso de scanner suave (2px) abaixo do cabeçalho com consumo mínimo de CPU."""
+        try:
+            if not self.root.winfo_exists():
+                return
+            larg = max(self._pulse_canvas.winfo_width(), 900)
+            self._pulse_pos = (self._pulse_pos + 10) % (larg + 220)
+            x0 = self._pulse_pos - 220
+            self._pulse_canvas.coords(self._pulse_bar, x0, 0, x0 + 150, 2)
+            self._pulse_canvas.coords(self._pulse_bar2, x0 + 150, 0, x0 + 220, 2)
+            self.root.after(45, self._iniciar_animacao_fundo)
+        except Exception:
+            pass
+
+    def _alterar_escala_ui(self, escolha: str):
+        """Ajusta dinamicamente a escala dos widgets (100% / 115% / 130%) e persiste na config."""
+        mapa = {"100%": 1.0, "115%": 1.15, "130%": 1.30}
+        fator = mapa.get(escolha, 1.0)
+        try:
+            ctk.set_widget_scaling(fator)
+            cfg = load_config() or {}
+            cfg["ui_scale"] = fator
+            save_config(cfg)
+        except Exception:
+            pass
+
+    def _animar_transicao_aba(self):
+        """Pulso visual sutil na borda do painel de conteúdo durante a troca de aba."""
+        try:
+            self.content_frame.configure(border_color=PALETA["accent"])
+            self.root.after(180, lambda: self.content_frame.configure(border_color=PALETA["borda_aero"]))
+        except Exception:
+            pass
+
     def limpar_content(self):
-        """Limpa o frame de conteúdo"""
-        for widget in self.content_frame.winfo_children():
-            widget.destroy()
+        """Oculta todas as abas preservando seus widgets e processamentos em andamento."""
+        for frame_aba in getattr(self, "abas", {}).values():
+            try:
+                frame_aba.pack_forget()
+            except Exception:
+                pass
     
     def mudar_aba(self, tab_name):
-        """Muda para a aba especificada"""
+        """Alterna para a aba especificada preservando estado, logs e threads em andamento."""
         self.aba_atual = tab_name
         for nome, btn in getattr(self, "tab_buttons", {}).items():
             if nome == tab_name:
@@ -296,29 +404,53 @@ class OCRguiModerna:
                     hover_color=PALETA["borda_aero"],
                     border_color=PALETA["borda_aero"],
                 )
-        self.limpar_content()
-        
-        if tab_name == "processar":
-            self.criar_aba_processar()
-        elif tab_name == "resultados":
-            self.criar_aba_resultados()
-        elif tab_name == "historico":
-            self.criar_aba_historico()
-        elif tab_name == "chat":
-            self.criar_aba_chat()
-        elif tab_name == "stats":
-            self.criar_aba_stats()
-    
-    def criar_aba_processar(self):
-        """Aba para processar imagens"""
-        # Divisão esquerda e direita — grid para responsividade
-        left_frame = ctk.CTkFrame(self.content_frame, fg_color=PALETA["fundo_claro"])
-        right_frame = ctk.CTkFrame(self.content_frame, fg_color=PALETA["fundo_claro"])
 
-        # Configure grid layout to make left/right scale proportionally
-        self.content_frame.grid_rowconfigure(0, weight=1)
-        self.content_frame.grid_columnconfigure(0, weight=4)
-        self.content_frame.grid_columnconfigure(1, weight=6)
+        self.limpar_content()
+
+        # Criar aba apenas na primeira vez; nas próximas apenas reexibir mantendo todo estado!
+        if tab_name not in self.abas:
+            container = ctk.CTkFrame(self.content_frame, fg_color="transparent")
+            self.abas[tab_name] = container
+            if tab_name == "processar":
+                self.criar_aba_processar(container)
+            elif tab_name == "resultados":
+                self.criar_aba_resultados(container)
+            elif tab_name == "historico":
+                self.criar_aba_historico(container)
+            elif tab_name == "chat":
+                self.criar_aba_chat(container)
+            elif tab_name == "stats":
+                self.criar_aba_stats(container)
+        else:
+            # Refresh silencioso dos dados nas abas de consulta
+            if tab_name == "resultados" and hasattr(self, "results_viewer"):
+                try:
+                    self.results_viewer.refresh()
+                except Exception:
+                    pass
+            elif tab_name == "historico":
+                try:
+                    self.mostrar_historico()
+                except Exception:
+                    pass
+            elif tab_name == "stats" and hasattr(self, "stats_panel"):
+                try:
+                    self.stats_panel.refresh()
+                except Exception:
+                    pass
+
+        self.abas[tab_name].pack(fill="both", expand=True)
+        self._animar_transicao_aba()
+    
+    def criar_aba_processar(self, parent_frame=None):
+        """Aba para processar imagens (estado persistente entre trocas de aba)"""
+        alvo = parent_frame or self.content_frame
+        left_frame = ctk.CTkFrame(alvo, fg_color=PALETA["fundo_claro"])
+        right_frame = ctk.CTkFrame(alvo, fg_color=PALETA["fundo_claro"])
+
+        alvo.grid_rowconfigure(0, weight=1)
+        alvo.grid_columnconfigure(0, weight=4)
+        alvo.grid_columnconfigure(1, weight=6)
 
         left_frame.grid(row=0, column=0, sticky="nsew", padx=10, pady=10)
         right_frame.grid(row=0, column=1, sticky="nsew", padx=10, pady=10)
@@ -543,20 +675,22 @@ class OCRguiModerna:
 
         threading.Thread(target=_check_ia, daemon=True).start()
 
-    def criar_aba_chat(self):
+    def criar_aba_chat(self, parent_frame=None):
         """Aba para Chat com IA e RAG"""
+        alvo = parent_frame or self.content_frame
         try:
             from .chat_panel import ChatPanel
         except (ImportError, ModuleNotFoundError):
             from chat_panel import ChatPanel
 
         self.chat_panel = ChatPanel(
-            self.content_frame, sessao_id="sessao_gui"
+            alvo, sessao_id="sessao_gui"
         )
         self.chat_panel.pack(fill="both", expand=True, padx=10, pady=10)
 
-    def criar_aba_stats(self):
+    def criar_aba_stats(self, parent_frame=None):
         """Aba para Estatísticas e Dashboard"""
+        alvo = parent_frame or self.content_frame
         try:
             from .dashboard import StatsPanel
             from .database import Database
@@ -566,27 +700,27 @@ class OCRguiModerna:
 
         db_path = getattr(self.gerenciador.db, "db_path", None)
         db = Database(db_path) if db_path else Database()
-        self.stats_panel = StatsPanel(self.content_frame, db=db)
+        self.stats_panel = StatsPanel(alvo, db=db)
         self.stats_panel.pack(fill="both", expand=True, padx=10, pady=10)
 
-    def criar_aba_resultados(self):
+    def criar_aba_resultados(self, parent_frame=None):
         """Aba para visualizar resultados processados"""
-        frame = ctk.CTkFrame(self.content_frame, fg_color=PALETA["fundo_claro"])
-        frame.pack(fill="both", expand=True, padx=15, pady=15)
+        alvo = parent_frame or self.content_frame
+        frame = ctk.CTkFrame(alvo, fg_color=PALETA["fundo_claro"])
+        frame.pack(fill="both", expand=True, padx=12, pady=12)
 
         try:
             rv = ResultsViewer(frame, self.resultados_dir)
             rv.pack(fill="both", expand=True)
             self.results_viewer = rv
         except Exception as e:
-            # fallback display
             ctk.CTkLabel(frame, text=f"Erro ao carregar ResultsViewer: {e}", text_color=PALETA["erro"]).pack(padx=10, pady=10)
     
 
-    def criar_aba_historico(self):
+    def criar_aba_historico(self, parent_frame=None):
         """Aba para exibir histórico"""
-        # Filtro no topo
-        filter_frame = ctk.CTkFrame(self.content_frame, fg_color="transparent")
+        alvo = parent_frame or self.content_frame
+        filter_frame = ctk.CTkFrame(alvo, fg_color="transparent")
         filter_frame.pack(fill="x", padx=15, pady=(15, 10))
         
         ctk.CTkLabel(filter_frame, text="Filtrar por tipo:", font=("Segoe UI", 11), text_color=PALETA["texto_secundario"]).pack(side="left", padx=5)
@@ -667,8 +801,8 @@ class OCRguiModerna:
         
         # Tabela de histórico
         self.texto_historico = scrolledtext.ScrolledText(
-            self.content_frame,
-            font=("Consolas", 10),
+            alvo,
+            font=("Consolas", 11),
             bg=PALETA["console_bg"],
             fg=PALETA["texto_principal"],
             insertbackground=PALETA["accent"],

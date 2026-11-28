@@ -272,3 +272,16 @@ def obter_extracao_kie(doc_id: int, db_path: Optional[str] = None) -> Optional[D
         return dict(row)
     finally:
         conn.close()
+
+
+def limpar_metricas(db_path: Optional[str] = None) -> None:
+    """Remove todos os registros das tabelas execucoes e extracoes_kie."""
+    inicializar_db(db_path)
+    conn = _conectar(db_path)
+    try:
+        with conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM execucoes")
+            cursor.execute("DELETE FROM extracoes_kie")
+    finally:
+        conn.close()

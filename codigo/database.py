@@ -313,6 +313,51 @@ class Database:
             'tamanho_total_mb': tamanho_total / (1024 * 1024),
             'precisao_media': round(precisao_media, 3)
         }
+
+    def limpar_banco_dados(
+        self,
+        limpar_metricas: bool = True,
+        limpar_chat: bool = True,
+        limpar_indice_rag: bool = True,
+    ) -> Dict[str, int]:
+        """Limpa documentos, textos, chunks e opcionalmente métricas, chat e índice vetorial."""
+        import shutil
+        conn = sqlite3.connect(self.db_path, timeout=10.0)
+        cursor = conn.cursor()
+        contagens: Dict[str, int] = {}
+        try:
+            tabelas = ["chunks", "textos_extraidos", "documentos", "avaliacoes"]
+            if limpar_metricas:
+                tabelas.extend(["execucoes", "extracoes_kie"])
+            if limpar_chat:
+                tabelas.extend(["mensagens", "sessoes"])
+
+            for tbl in tabelas:
+                try:
+                    cursor.execute(f"SELECT COUNT(*) FROM {tbl}")
+                    contagens[tbl] = int(cursor.fetchone()[0])
+                    cursor.execute(f"DELETE FROM {tbl}")
+                except sqlite3.OperationalError:
+                    continue
+            conn.commit()
+            try:
+                cursor.execute("VACUUM")
+            except Exception:
+                pass
+        finally:
+            conn.close()
+
+        if limpar_indice_rag:
+            try:
+                idx_dir = os.path.join(os.path.dirname(os.path.abspath(self.db_path)), ".ocr_index")
+                if os.path.isdir(idx_dir):
+                    shutil.rmtree(idx_dir, ignore_errors=True)
+                from . import rag
+                rag._VECTORSTORES_CACHE.clear()
+            except Exception:
+                pass
+
+        return contagens
     
     def migrar_csv_para_sqlite(self, arquivo_csv: str) -> Tuple[int, int]:
         """Migra histórico CSV para SQLite."""

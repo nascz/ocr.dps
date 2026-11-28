@@ -13,6 +13,8 @@ datas = list(ctk_datas)
 for asset in ("app.ico", "icone_documento.png"):
     if os.path.exists(asset):
         datas.append((asset, "."))
+if os.path.exists(os.path.join("assets", "logo_ocr.png")):
+    datas.append((os.path.join("assets", "logo_ocr.png"), "assets"))
 
 hiddenimports = (
     list(ctk_hiddenimports)

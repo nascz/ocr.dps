@@ -97,10 +97,24 @@ class StatsPanel(ctk.CTkFrame):
             text_color=PALETA["texto_branco"],
             corner_radius=5,
             command=self._auditar_duplicidades,
-            width=148,
-            height=28
+            width=152,
+            height=30
         )
         btn_dup.pack(side="right", padx=4)
+
+        btn_limpar_db = ctk.CTkButton(
+            header,
+            text="Limpar Banco",
+            font=("Segoe UI", 10, "bold"),
+            fg_color=PALETA["botao_danger"],
+            hover_color=PALETA["botao_danger_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            command=self._limpar_banco_dados,
+            width=112,
+            height=30
+        )
+        btn_limpar_db.pack(side="right", padx=4)
 
         # Frame para estatísticas
         self.frame_stats = ctk.CTkFrame(self, fg_color="transparent")
@@ -242,10 +256,10 @@ class StatsPanel(ctk.CTkFrame):
                     border_width=1,
                     border_color=PALETA["borda_aero"],
                 )
-                card.grid(row=0, column=idx, sticky="nsew", padx=4)
-                ctk.CTkLabel(card, text=titulo_kpi, font=("Segoe UI", 10), text_color=PALETA["texto_secundario"]).pack(anchor="w", padx=10, pady=(8, 2))
-                ctk.CTkLabel(card, text=valor_kpi, font=("Segoe UI", 20, "bold"), text_color=cor_kpi).pack(anchor="w", padx=10)
-                ctk.CTkLabel(card, text=sub_kpi, font=("Segoe UI", 9), text_color=PALETA["texto_terciario"]).pack(anchor="w", padx=10, pady=(0, 8))
+                card.grid(row=0, column=idx, sticky="nsew", padx=5)
+                ctk.CTkLabel(card, text=titulo_kpi, font=("Segoe UI", 11, "bold"), text_color=PALETA["texto_secundario"]).pack(anchor="w", padx=14, pady=(10, 2))
+                ctk.CTkLabel(card, text=valor_kpi, font=("Segoe UI", 26, "bold"), text_color=cor_kpi).pack(anchor="w", padx=14)
+                ctk.CTkLabel(card, text=sub_kpi, font=("Segoe UI", 10), text_color=PALETA["texto_terciario"]).pack(anchor="w", padx=14, pady=(2, 10))
 
             # Linha 2: 2 painéis (Tipos de Documentos | Métricas por Provedor)
             bottom = ctk.CTkFrame(self.frame_stats, fg_color="transparent")
@@ -263,21 +277,21 @@ class StatsPanel(ctk.CTkFrame):
                 border_color=PALETA["borda_aero"],
             )
             painel_tipos.grid(row=0, column=0, sticky="nsew", padx=(4, 6))
-            ctk.CTkLabel(painel_tipos, text="Documentos por Tipo", font=("Segoe UI", 11, "bold"), text_color=PALETA["texto_principal"]).pack(anchor="w", padx=10, pady=(8, 6))
+            ctk.CTkLabel(painel_tipos, text="Documentos por Tipo", font=("Segoe UI", 12, "bold"), text_color=PALETA["texto_principal"]).pack(anchor="w", padx=12, pady=(10, 6))
 
             por_tipo = stats.get("por_tipo", {})
             if por_tipo:
-                linhas_tipo = "\n".join(f"  {str(t):<22} {c}" for t, c in sorted(por_tipo.items(), key=lambda x: -x[1])[:12])
+                linhas_tipo = "\n".join(f"  {str(t):<28} {c:>4}" for t, c in sorted(por_tipo.items(), key=lambda x: -x[1])[:16])
             else:
                 linhas_tipo = "  Nenhum documento classificado."
             txt_tipos = ctk.CTkTextbox(
                 painel_tipos,
-                font=("Consolas", 10),
+                font=("Consolas", 11),
                 fg_color=PALETA["console_bg"],
                 text_color=PALETA["texto_principal"],
                 border_width=0,
             )
-            txt_tipos.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+            txt_tipos.pack(fill="both", expand=True, padx=8, pady=(0, 8))
             txt_tipos.insert("1.0", linhas_tipo)
             txt_tipos.configure(state="disabled")
 
@@ -290,16 +304,16 @@ class StatsPanel(ctk.CTkFrame):
                 border_color=PALETA["borda_aero"],
             )
             painel_prov.grid(row=0, column=1, sticky="nsew", padx=(6, 4))
-            ctk.CTkLabel(painel_prov, text="Desempenho por Provedor / Motor", font=("Segoe UI", 11, "bold"), text_color=PALETA["texto_principal"]).pack(anchor="w", padx=10, pady=(8, 6))
+            ctk.CTkLabel(painel_prov, text="Desempenho por Provedor / Motor", font=("Segoe UI", 12, "bold"), text_color=PALETA["texto_principal"]).pack(anchor="w", padx=12, pady=(10, 6))
 
             if resumo_prov:
-                cab = f"{'Provedor':<16} {'Exec':>5} {'Falha':>6} {'Med(ms)':>9} {'Tokens':>8}\n" + ("-" * 48)
+                cab = f"{'Provedor':<18} {'Exec':>6} {'Falha':>6} {'Med(ms)':>10} {'Tokens':>9}\n" + ("-" * 54)
                 linhas_p = [cab]
                 for prov, info in resumo_prov.items():
                     linhas_p.append(
-                        f"{prov[:16]:<16} {info.get('total_execucoes', 0):>5} "
-                        f"{info.get('falhas', 0):>6} {info.get('latencia_mediana_ms', 0.0):>9.1f} "
-                        f"{info.get('tokens_total', 0):>8}"
+                        f"{prov[:18]:<18} {info.get('total_execucoes', 0):>6} "
+                        f"{info.get('falhas', 0):>6} {info.get('latencia_mediana_ms', 0.0):>10.1f} "
+                        f"{info.get('tokens_total', 0):>9}"
                     )
                 texto_prov = "\n".join(linhas_p)
             else:
@@ -307,12 +321,12 @@ class StatsPanel(ctk.CTkFrame):
 
             txt_prov = ctk.CTkTextbox(
                 painel_prov,
-                font=("Consolas", 10),
+                font=("Consolas", 11),
                 fg_color=PALETA["console_bg"],
                 text_color=PALETA["texto_principal"],
                 border_width=0,
             )
-            txt_prov.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+            txt_prov.pack(fill="both", expand=True, padx=8, pady=(0, 8))
             txt_prov.insert("1.0", texto_prov)
             txt_prov.configure(state="disabled")
 
@@ -426,3 +440,42 @@ class StatsPanel(ctk.CTkFrame):
         except Exception as e:
             from tkinter import messagebox
             messagebox.showerror("Erro", f"Falha na auditoria de duplicidades: {e}")
+
+    def _limpar_banco_dados(self) -> None:
+        """Zera documentos, chunks, métricas e índice RAG após dupla confirmação."""
+        from tkinter import messagebox
+        if not self.db:
+            return
+        resp1 = messagebox.askyesno(
+            "Limpar Banco de Dados",
+            "Tem certeza que deseja APAGAR todos os documentos, textos extraídos, "
+            "chunks do RAG, histórico de chat e métricas do banco SQLite?\n\n"
+            "(Os arquivos originais da pasta 'imagens' NÃO serão apagados.)",
+        )
+        if not resp1:
+            return
+        resp2 = messagebox.askyesno(
+            "Confirmação Final",
+            "Esta ação limpa completamente o banco '.ocr_documentos.db' e não pode ser desfeita.\n"
+            "Deseja prosseguir?",
+        )
+        if not resp2:
+            return
+        try:
+            removidos = self.db.limpar_banco_dados(
+                limpar_metricas=True,
+                limpar_chat=True,
+                limpar_indice_rag=True,
+            )
+            self.atualizar_stats()
+            total_docs = removidos.get("documentos", 0)
+            total_chunks = removidos.get("chunks", 0)
+            messagebox.showinfo(
+                "Banco Limpo",
+                f"Banco de dados zerado com sucesso!\n"
+                f"- Documentos removidos: {total_docs}\n"
+                f"- Chunks RAG removidos: {total_chunks}\n"
+                f"- Índice vetorial reiniciado.",
+            )
+        except Exception as e:
+            messagebox.showerror("Erro", f"Falha ao limpar banco de dados: {e}")

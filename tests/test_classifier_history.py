@@ -94,3 +94,8 @@ def test_gerenciador_adicionar_documento_com_confianca_e_macro_categoria():
         assert row[3] == 88.5
         assert row[4] > 0.0
 
+        # Testar limpeza completa do banco de dados
+        removidos = gerenciador.db.limpar_banco_dados(limpar_metricas=True, limpar_chat=True, limpar_indice_rag=True)
+        assert removidos.get("documentos", 0) >= 1
+        assert gerenciador.db.contar_documentos() == 0
+
