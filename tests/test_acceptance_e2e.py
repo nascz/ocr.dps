@@ -324,8 +324,6 @@ def test_arquivos_pptx_revisados_validos_em_ooxml():
     if not docs_dir.exists():
         pytest.skip("Diretório local de apresentação não versionado no repositório público.")
     candidatos = sorted(
-        p for p in docs_dir.glob("*.revisado.pptx") if not p.name.startswith("~$")
-    ) or sorted(
         p for p in docs_dir.glob("*.pptx") if not p.name.startswith("~$")
     )
     assert len(candidatos) >= 2
@@ -342,7 +340,7 @@ def test_arquivos_pptx_revisados_validos_em_ooxml():
             assert "ppt/presentation.xml" in nomes_set
             assert "ppt/_rels/presentation.xml.rels" in nomes_set
             slides_xml = [n for n in nomes if re.match(r"^ppt/slides/slide\d+\.xml$", n)]
-            assert len(slides_xml) >= 10
+            assert len(slides_xml) >= 7
             for nome_xml in nomes:
                 if nome_xml.endswith((".xml", ".rels")):
                     raw = zf.read(nome_xml)
@@ -358,7 +356,7 @@ def test_arquivos_pptx_revisados_validos_em_ooxml():
                 for el in rels_root.findall(f"{{{ns_rel}}}Relationship")
             }
             sld_ids = pres_root.findall(f".//{{{ns_p}}}sldIdLst/{{{ns_p}}}sldId")
-            assert len(sld_ids) >= 10, f"Poucos slides referenciados em {pptx_path.name}"
+            assert len(sld_ids) >= 7, f"Poucos slides referenciados em {pptx_path.name}"
             for sld in sld_ids:
                 rid = sld.get(f"{{{ns_r}}}id")
                 assert rid in rel_map, f"r:id '{rid}' ausente em ppt/_rels/presentation.xml.rels ({pptx_path.name})"

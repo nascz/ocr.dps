@@ -2,7 +2,7 @@
 Sistema de versionamento do OCR_Documentos
 """
 
-__version__ = "1.3.2"
+__version__ = "1.3.3"
 __app_name__ = "OCR_Documentos"
 __author__ = "OCR_Documentos"
 

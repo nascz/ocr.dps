@@ -1,8 +1,11 @@
 """
 Sistema de auto-atualização híbrido (Git Pull direto + GitHub Releases / Main).
-Permite sincronizar automaticamente instalações via Git a cada push em origin/main
-e baixar pacotes de Release (.exe/.zip) em instalações distribuídas sem Git.
+Permite detectar novas versões automaticamente na abertura (mesmo enquanto o GitHub
+Actions compila a Release), baixar com streaming e aplicar pacotes portáteis (.zip/.exe)
+preservando integralmente banco SQLite, pastas e configurações locais.
 """
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -10,11 +13,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 import webbrowser
+import zipfile
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Tuple
 
 try:
     from codigo.version import (
@@ -44,6 +49,13 @@ def _repo_root() -> Optional[Path]:
     return None
 
 
+def _app_install_dir() -> Path:
+    """Retorna o diretório raiz onde o aplicativo está instalado (portátil .exe ou código-fonte)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
 def _run_git(args: list[str], cwd: Path, timeout: int = 8) -> subprocess.CompletedProcess:
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     return subprocess.run(
@@ -59,20 +71,21 @@ def _run_git(args: list[str], cwd: Path, timeout: int = 8) -> subprocess.Complet
 
 
 class UpdateChecker:
-    """Verifica e gerencia atualizações do aplicativo (Git local ou GitHub Releases)."""
+    """Verifica, baixa e aplica atualizações do aplicativo (Git local ou GitHub Releases)."""
 
     def __init__(self):
         self.current_version = __version__
-        self.latest_version = None
-        self.download_url = None
-        self.release_notes = None
-        self.update_available = False
+        self.latest_version: Optional[str] = None
+        self.download_url: Optional[str] = None
+        self.release_notes: Optional[str] = None
+        self.update_available: bool = False
+        self.building_release: bool = False
 
     def parse_version(self, version_str: str) -> Tuple[int, int, int]:
-        """Converte string de versão em tupla para comparação."""
+        """Converte string de versão em tupla numérica para comparação semântica."""
         if not version_str:
             return (0, 0, 0)
-        version_str = str(version_str).strip().lstrip("v")
+        version_str = str(version_str).strip().lstrip("vV")
         m = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", version_str)
         if not m:
             return (0, 0, 0)
@@ -141,13 +154,19 @@ class UpdateChecker:
             notas = (log_proc.stdout or "").strip() or f"{behind} novo(s) commit(s) em origin/main."
             head_proc = _run_git(["rev-parse", "--short", "origin/main"], root, timeout=3)
             short_sha = (head_proc.stdout or "").strip() or "main"
-            latest_label = f"{self.current_version}+{behind} ({short_sha})"
+            # Tenta ler a versão exata em origin/main:codigo/version.py
+            ver_proc = _run_git(["show", "origin/main:codigo/version.py"], root, timeout=3)
+            m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', ver_proc.stdout or "")
+            latest_label = m.group(1).strip() if m else f"{self.current_version}+{behind} ({short_sha})"
+
             self.latest_version = latest_label
             self.download_url = "git://origin/main"
             self.release_notes = notas
             self.update_available = True
+            self.building_release = False
             return {
                 "available": True,
+                "building_release": False,
                 "current_version": self.current_version,
                 "latest_version": latest_label,
                 "download_url": "git://origin/main",
@@ -157,43 +176,64 @@ class UpdateChecker:
         except Exception:
             return None
 
-    def _check_raw_main_version(self, timeout: int = 5) -> Optional[Dict]:
-        """Fallback quando ainda não há Releases criadas: lê codigo/version.py em main."""
+    def _fetch_raw_main_version(self, timeout: int = 5) -> Optional[str]:
+        """Lê __version__ direto de main no GitHub furando cache de CDN."""
         try:
+            sep = "&" if "?" in GITHUB_RAW_VERSION_URL else "?"
+            bust_url = f"{GITHUB_RAW_VERSION_URL}{sep}_ts={int(time.time())}"
             req = urllib.request.Request(
-                GITHUB_RAW_VERSION_URL,
-                headers={"User-Agent": "OCR_Documentos"},
+                bust_url,
+                headers={
+                    "User-Agent": "OCR_Documentos-Updater",
+                    "Cache-Control": "no-cache, no-store, must-revalidate",
+                    "Pragma": "no-cache",
+                },
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 txt = resp.read().decode("utf-8", errors="replace")
             m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', txt)
-            if not m:
-                return None
-            remote_ver = m.group(1).strip()
-            avail = self.parse_version(remote_ver) > self.parse_version(self.current_version)
-            self.latest_version = remote_ver
-            self.download_url = GITHUB_MAIN_ZIP_URL
-            self.release_notes = "Nova versão publicada na branch principal (main) do GitHub."
-            self.update_available = avail
-            return {
-                "available": avail,
-                "current_version": self.current_version,
-                "latest_version": remote_ver,
-                "download_url": GITHUB_MAIN_ZIP_URL,
-                "release_notes": self.release_notes,
-                "error": None,
-            }
+            return m.group(1).strip() if m else None
         except Exception:
             return None
 
-    def check_for_updates(self, timeout: int = 5) -> Dict:
-        """Verifica se há atualização disponível via Git (clone) ou GitHub Releases/main."""
+    def _check_raw_main_version(self, timeout: int = 5) -> Optional[Dict]:
+        """Fallback quando ainda não há Releases criadas: lê codigo/version.py em main."""
+        remote_ver = self._fetch_raw_main_version(timeout=timeout)
+        if not remote_ver:
+            return None
+        avail = self.parse_version(remote_ver) > self.parse_version(self.current_version)
+        is_frozen = bool(getattr(sys, "frozen", False))
+        self.latest_version = remote_ver
+        self.download_url = None if is_frozen else GITHUB_MAIN_ZIP_URL
+        self.building_release = bool(avail and is_frozen)
+        self.release_notes = (
+            "Nova versão enviada ao GitHub! O pacote portátil (.zip) está sendo compilado pelo GitHub Actions (~3 min)."
+            if self.building_release
+            else "Nova versão publicada na branch principal (main) do GitHub."
+        )
+        self.update_available = avail
+        return {
+            "available": avail,
+            "building_release": self.building_release,
+            "current_version": self.current_version,
+            "latest_version": remote_ver,
+            "download_url": self.download_url,
+            "release_notes": self.release_notes,
+            "error": None,
+        }
+
+    def check_for_updates(self, timeout: int = 6) -> Dict:
+        """
+        Verifica se há atualização disponível via Git (clone), GitHub Releases
+        e branch main (detectando inclusive releases ainda em compilação no GitHub Actions).
+        """
         git_res = self._check_git_updates(timeout=timeout)
         if git_res is not None:
             return git_res
 
-        result = {
+        result: Dict = {
             "available": False,
+            "building_release": False,
             "current_version": self.current_version,
             "latest_version": self.current_version,
             "download_url": None,
@@ -201,34 +241,80 @@ class UpdateChecker:
             "error": None,
         }
 
+        is_frozen = bool(getattr(sys, "frozen", False))
+        raw_ver = self._fetch_raw_main_version(timeout=max(3, timeout // 2))
+
         try:
             req = urllib.request.Request(
                 GITHUB_API_URL,
-                headers={"User-Agent": "OCR_Documentos"},
+                headers={
+                    "User-Agent": "OCR_Documentos-Updater",
+                    "Accept": "application/vnd.github+json",
+                    "Cache-Control": "no-cache",
+                },
             )
             with urllib.request.urlopen(req, timeout=timeout) as response:
                 data = json.loads(response.read().decode("utf-8"))
 
-                self.latest_version = data.get("tag_name", "").lstrip("v")
-                self.release_notes = data.get("body") or "Sem notas de release"
+                rel_ver = data.get("tag_name", "").lstrip("vV")
+                rel_notes = data.get("body") or "Nova versão disponível no GitHub Releases."
 
-                assets = data.get("assets", [])
-                for asset in assets:
+                asset_url = None
+                for asset in data.get("assets", []):
                     name = asset.get("name", "").lower()
-                    if name.endswith(".exe") or name.endswith(".zip"):
-                        self.download_url = asset.get("browser_download_url")
+                    if name.startswith("ocr_documentos_portatil") and name.endswith(".zip"):
+                        asset_url = asset.get("browser_download_url")
                         break
+                if not asset_url:
+                    for asset in data.get("assets", []):
+                        name = asset.get("name", "").lower()
+                        if name.endswith(".exe") or name.endswith(".zip"):
+                            asset_url = asset.get("browser_download_url")
+                            break
 
-                if not self.download_url:
-                    self.download_url = data.get("zipball_url") or GITHUB_MAIN_ZIP_URL
+                current_t = self.parse_version(self.current_version)
+                rel_t = self.parse_version(rel_ver)
+                raw_t = self.parse_version(raw_ver or "")
 
-                current = self.parse_version(self.current_version)
-                latest = self.parse_version(self.latest_version)
-                self.update_available = latest > current
+                # Caso um novo commit de versão tenha acabado de subir em main, mas o GitHub Actions
+                # ainda esteja compilando a Release (ou a Release recém-criada ainda não tenha o asset .zip):
+                if raw_t > current_t and (raw_t > rel_t or (is_frozen and not asset_url)):
+                    self.latest_version = raw_ver
+                    self.update_available = True
+                    if is_frozen:
+                        self.building_release = True
+                        self.download_url = None
+                        self.release_notes = (
+                            f"A versão v{raw_ver} já está no GitHub e o pacote portátil está sendo "
+                            "finalizado pelo GitHub Actions (leva cerca de 2 a 4 minutos)."
+                        )
+                    else:
+                        self.building_release = False
+                        self.download_url = GITHUB_MAIN_ZIP_URL
+                        self.release_notes = f"Nova versão v{raw_ver} disponível na branch principal do GitHub."
+                    result.update(
+                        {
+                            "available": True,
+                            "building_release": self.building_release,
+                            "latest_version": self.latest_version,
+                            "download_url": self.download_url,
+                            "release_notes": self.release_notes,
+                        }
+                    )
+                    return result
+
+                # Release pronta e publicada com asset
+                dl_url = asset_url or (None if is_frozen else (data.get("zipball_url") or GITHUB_MAIN_ZIP_URL))
+                self.latest_version = rel_ver
+                self.release_notes = rel_notes
+                self.download_url = dl_url
+                self.building_release = bool(rel_t > current_t and is_frozen and not asset_url)
+                self.update_available = rel_t > current_t
 
                 result.update(
                     {
                         "available": self.update_available,
+                        "building_release": self.building_release,
                         "latest_version": self.latest_version,
                         "download_url": self.download_url,
                         "release_notes": self.release_notes,
@@ -236,12 +322,15 @@ class UpdateChecker:
                 )
 
         except urllib.error.HTTPError as e:
-            if e.code == 404:
+            if e.code in (403, 404, 429):
                 raw_res = self._check_raw_main_version(timeout=timeout)
                 if raw_res is not None:
                     return raw_res
-                result["available"] = False
-                result["error"] = None
+                if e.code == 404:
+                    result["available"] = False
+                    result["error"] = None
+                else:
+                    result["error"] = f"Limite/HTTP {e.code} na API do GitHub."
             else:
                 result["error"] = f"Erro HTTP {e.code}: {e.reason}"
         except urllib.error.URLError as e:
@@ -257,41 +346,129 @@ class UpdateChecker:
         """Abre a página de releases no navegador."""
         webbrowser.open(GITHUB_RELEASES_URL)
 
-    def download_update(self, download_url: str, save_path: Optional[str] = None) -> Optional[str]:
-        """Baixa a atualização (ou valida fetch Git quando download_url == git://origin/main)."""
+    def download_update(
+        self,
+        download_url: str,
+        save_path: Optional[str] = None,
+        progress_callback: Optional[Callable[[int, int], None]] = None,
+        timeout: int = 60,
+    ) -> Optional[str]:
+        """Baixa a atualização em blocos de 64 KB com timeout seguro."""
+        if not download_url:
+            return None
+
         if download_url == "git://origin/main":
             root = _repo_root()
             if root is None:
                 return None
-            fe = _run_git(["fetch", "origin", "main", "--quiet"], root, timeout=12)
+            fe = _run_git(["fetch", "origin", "main", "--quiet"], root, timeout=15)
             return "git://origin/main" if fe.returncode == 0 else None
 
         if not save_path:
             ext = ".exe" if str(download_url).lower().endswith(".exe") else ".zip"
-            save_path = os.path.join(tempfile.gettempdir(), f"OCR_Update{ext}")
+            ver_tag = re.sub(r"[^0-9A-Za-z._-]", "_", str(self.latest_version or "latest"))
+            save_path = os.path.join(tempfile.gettempdir(), f"OCR_Documentos_Update_{ver_tag}{ext}")
 
         try:
-            urllib.request.urlretrieve(download_url, save_path)
-            return save_path
+            req = urllib.request.Request(
+                download_url,
+                headers={"User-Agent": "OCR_Documentos-Updater"},
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp, open(save_path, "wb") as out:
+                total = int(resp.headers.get("Content-Length", "0") or "0")
+                downloaded = 0
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    downloaded += len(chunk)
+                    if progress_callback is not None:
+                        try:
+                            progress_callback(downloaded, total)
+                        except Exception:
+                            pass
+            if os.path.exists(save_path) and os.path.getsize(save_path) > 0:
+                return save_path
+            return None
         except Exception:
             return None
 
-    def apply_update(self, update_file: str):
-        """Aplica a atualização via git pull (em clone Git) ou executa instalador/abre ZIP."""
-        try:
-            if update_file == "git://origin/main":
-                root = _repo_root()
-                if root is not None:
-                    _run_git(["pull", "--ff-only", "origin", "main"], root, timeout=20)
-                return
+    def _unwrap_extracted_root(self, stage_dir: Path) -> Path:
+        """Se o ZIP contiver uma única pasta raiz (ex: OCR_Documentos/), retorna ela."""
+        entries = [p for p in stage_dir.iterdir() if not p.name.startswith("__MACOSX")]
+        if len(entries) == 1 and entries[0].is_dir():
+            return entries[0]
+        return stage_dir
 
-            if update_file.endswith(".exe"):
-                subprocess.Popen([update_file])
+    def apply_update(self, update_file: str):
+        """
+        Aplica a atualização:
+        - Em clone Git: executa git pull --ff-only origin main e reinicia o app.
+        - Em .zip portátil ou código-fonte: extrai para staging, dispara script .bat
+          que aguarda o fechamento do processo, copia os arquivos novos via robocopy
+          preservando dados do usuário (.db, imagens, resultados, configs) e reabre o programa.
+        """
+        if update_file == "git://origin/main":
+            root = _repo_root()
+            if root is not None:
+                res = _run_git(["pull", "--ff-only", "origin", "main"], root, timeout=25)
+                if res.returncode != 0:
+                    raise RuntimeError(res.stderr.strip() or "Não foi possível aplicar git pull --ff-only.")
+                # Reinicia processo Python
+                subprocess.Popen([sys.executable, *sys.argv], cwd=str(root))
                 sys.exit(0)
-            elif update_file.endswith(".zip"):
-                os.startfile(os.path.dirname(update_file))
-        except Exception as e:
-            print(f"Erro ao aplicar atualização: {e}")
+            return
+
+        if update_file.lower().endswith(".exe"):
+            subprocess.Popen([update_file])
+            sys.exit(0)
+
+        if update_file.lower().endswith(".zip"):
+            app_dir = _app_install_dir()
+            stage_base = Path(tempfile.gettempdir()) / f"ocr_stage_{int(time.time())}"
+            if stage_base.exists():
+                shutil.rmtree(stage_base, ignore_errors=True)
+            stage_base.mkdir(parents=True, exist_ok=True)
+
+            with zipfile.ZipFile(update_file, "r") as zf:
+                zf.extractall(stage_base)
+
+            src_dir = self._unwrap_extracted_root(stage_base)
+
+            if os.name == "nt":
+                is_frozen = bool(getattr(sys, "frozen", False))
+                if is_frozen:
+                    relaunch_cmd = f'start "" "{app_dir / "OCR_Documentos.exe"}"'
+                else:
+                    run_py = app_dir / "run_ocr.py"
+                    relaunch_cmd = f'start "" "{sys.executable}" "{run_py}"'
+
+                bat_path = Path(tempfile.gettempdir()) / f"ocr_apply_update_{int(time.time())}.bat"
+                bat_content = (
+                    "@echo off\r\n"
+                    "chcp 65001 >nul\r\n"
+                    "echo Aplicando atualizacao do Sistema OCR Documentos...\r\n"
+                    "timeout /t 2 /nobreak >nul\r\n"
+                    f'robocopy "{src_dir}" "{app_dir}" /E /IS /IT /R:3 /W:1 '
+                    "/XD imagens resultados backups .ocr_index .git .venv __pycache__ "
+                    "/XF .ocr_documentos.db .ocr_documentos.db-wal .ocr_documentos.db-shm ocr_config.json >nul\r\n"
+                    f'rmdir /S /Q "{stage_base}" >nul 2>&1\r\n'
+                    f'del /F /Q "{update_file}" >nul 2>&1\r\n'
+                    f'cd /d "{app_dir}"\r\n'
+                    f"{relaunch_cmd}\r\n"
+                    'del /F /Q "%~f0" >nul 2>&1\r\n'
+                )
+                bat_path.write_text(bat_content, encoding="utf-8")
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                subprocess.Popen(
+                    ["cmd.exe", "/c", str(bat_path)],
+                    cwd=str(tempfile.gettempdir()),
+                    creationflags=creationflags,
+                )
+                sys.exit(0)
+            else:
+                os.startfile(os.path.dirname(update_file))  # type: ignore[attr-defined]
 
 
 def check_updates_simple() -> bool:

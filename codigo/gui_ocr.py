@@ -285,6 +285,9 @@ class OCRguiModerna:
         # Criar abas
         self.criar_abas()
         self._atualizar_indicadores_status()
+        self._ultimo_update_notificado = None
+        if not os.environ.get("PYTEST_CURRENT_TEST"):
+            self.root.after(2800, self._verificar_atualizacao_automatica)
     
     def criar_abas(self):
         """Cria as abas da aplicação - APENAS FUNCIONAIS"""
@@ -1481,6 +1484,76 @@ class OCRguiModerna:
         
         self.texto_historico.insert("end", self._formatar_linhas_historico(documentos))
     
+    def _destacar_botao_update(self, result: dict):
+        """Atualiza visualmente o botão do topo e exibe toast quando há nova versão no GitHub."""
+        ver = result.get("latest_version") or ""
+        em_build = bool(result.get("building_release"))
+        try:
+            if em_build:
+                self.update_btn.configure(
+                    state="normal",
+                    text=f"Compilando v{ver}...",
+                    fg_color=PALETA["atencao"],
+                    text_color="#0F172A",
+                    border_color=PALETA["atencao"],
+                    width=165,
+                )
+                self.lbl_footer_right.configure(
+                    text=f"GitHub compilando v{ver}",
+                    text_color=PALETA["atencao"],
+                )
+                if self._ultimo_update_notificado != f"build:{ver}":
+                    self._ultimo_update_notificado = f"build:{ver}"
+                    self.mostrar_toast(
+                        titulo=f"Versão v{ver} detectada no GitHub",
+                        subtitulo="Pacote portátil em compilação (~3 min). O botão ficará verde assim que liberar.",
+                        cor=PALETA["atencao"],
+                        duracao_ms=7000,
+                    )
+            else:
+                self.update_btn.configure(
+                    state="normal",
+                    text=f"Atualizar p/ v{ver}",
+                    fg_color=PALETA["sucesso"],
+                    text_color="#FFFFFF",
+                    border_color=PALETA["sucesso"],
+                    width=165,
+                )
+                self.lbl_footer_right.configure(
+                    text=f"Atualização v{ver} pronta",
+                    text_color=PALETA["sucesso"],
+                )
+                if self._ultimo_update_notificado != f"ready:{ver}":
+                    self._ultimo_update_notificado = f"ready:{ver}"
+                    self.mostrar_toast(
+                        titulo=f"Atualização v{ver} disponível!",
+                        subtitulo="Clique em 'Atualizar' no canto superior direito para baixar e instalar.",
+                        cor=PALETA["sucesso"],
+                        duracao_ms=8500,
+                    )
+        except Exception:
+            pass
+
+    def _verificar_atualizacao_automatica(self):
+        """Checagem silenciosa periódica em background (na abertura e a cada 5 min; 45s se compilando)."""
+        def _bg():
+            prox_ms = 300_000
+            try:
+                checker = UpdateChecker()
+                res = checker.check_for_updates(timeout=6)
+                if res.get("available"):
+                    if res.get("building_release"):
+                        prox_ms = 45_000
+                    self.root.after(0, lambda r=res: self._destacar_botao_update(r))
+            except Exception:
+                pass
+            try:
+                self.root.after(prox_ms, self._verificar_atualizacao_automatica)
+            except Exception:
+                pass
+
+        threading.Thread(target=_bg, daemon=True).start()
+
     def verificar_atualizacoes(self):
         """Verifica se há atualizações disponíveis no GitHub"""
         # Desabilita botão durante verificação
@@ -1499,12 +1572,20 @@ class OCRguiModerna:
         # Executa verificação em thread separada para não travar a GUI
         threading.Thread(target=check_thread, daemon=True).start()
     
+    def _restaurar_botao_update_padrao(self):
+        self.update_btn.configure(
+            state="normal",
+            text="Verificar Atualizações",
+            fg_color=PALETA["botao_secundario"],
+            text_color=PALETA["texto_principal"],
+            border_color=PALETA["borda_aero"],
+            width=150,
+        )
+
     def _mostrar_resultado_update(self, result, checker):
         """Mostra resultado da verificação de atualização"""
-        # Reabilita botão
-        self.update_btn.configure(state="normal", text="Verificar Atualizações")
-        
         if result.get('error'):
+            self._restaurar_botao_update_padrao()
             messagebox.showwarning(
                 "Erro ao Verificar Atualização",
                 f"Não foi possível verificar atualizações:\n\n{result['error']}\n\n"
@@ -1512,14 +1593,30 @@ class OCRguiModerna:
             )
             return
         
-        if result['available']:
-            # Nova versão disponível
+        if result.get('available'):
+            self._destacar_botao_update(result)
+            if result.get("building_release") or not result.get("download_url"):
+                abrir = messagebox.askyesno(
+                    "Pacote em Compilação no GitHub",
+                    f"A nova versão v{result['latest_version']} já foi detectada no GitHub!\n\n"
+                    f"Versão instalada: v{result['current_version']}\n"
+                    f"Status: {result.get('release_notes') or 'Compilando pacote portátil...'}\n\n"
+                    "O próprio programa avisará automaticamente assim que o ZIP terminar de compilar (~3 min).\n"
+                    "Deseja abrir a página do GitHub Releases no navegador?"
+                )
+                if abrir:
+                    checker.open_releases_page()
+                return
+
+            # Nova versão disponível e pronta para baixar
+            notas = (result.get('release_notes') or '').strip()
+            resumo_notas = (notas[:300] + "...") if len(notas) > 300 else notas
             mensagem = (
                 f"Nova versão disponível!\n\n"
-                f"Versão atual: {result['current_version']}\n"
-                f"Nova versão: {result['latest_version']}\n\n"
-                f"Novidades:\n{result['release_notes'][:300]}...\n\n"
-                f"Deseja baixar a atualização agora?"
+                f"Versão atual: v{result['current_version']}\n"
+                f"Nova versão: v{result['latest_version']}\n\n"
+                f"Novidades:\n{resumo_notas}\n\n"
+                f"Deseja baixar e atualizar automaticamente agora?"
             )
             
             resposta = messagebox.askyesno(
@@ -1530,26 +1627,30 @@ class OCRguiModerna:
             if resposta:
                 self._baixar_e_aplicar_update(result['download_url'], checker)
         else:
-            # Já está atualizado
+            self._restaurar_botao_update_padrao()
             messagebox.showinfo(
                 "Sistema Atualizado",
                 f"Você já está usando a versão mais recente!\n\n"
-                f"Versão atual: {result['current_version']}"
+                f"Versão atual: v{result['current_version']}"
             )
     
     def _mostrar_erro_update(self, erro):
         """Mostra erro na verificação"""
-        self.update_btn.configure(state="normal", text="Verificar Atualizações")
+        self._restaurar_botao_update_padrao()
         messagebox.showerror("Erro", f"Erro ao verificar atualizações:\n{erro}")
     
     def _baixar_e_aplicar_update(self, download_url, checker):
-        """Baixa e aplica a atualização"""
-        # Desabilita botão durante download
-        self.update_btn.configure(state="disabled", text="Baixando...")
+        """Baixa e aplica a atualização com indicador percentual"""
+        self.update_btn.configure(state="disabled", text="Baixando 0%...")
         
+        def _on_progress(baixado: int, total: int):
+            if total > 0:
+                pct = min(100, int(baixado * 100 / total))
+                self.root.after(0, lambda p=pct: self.update_btn.configure(text=f"Baixando {p}%..."))
+
         def download_thread():
             try:
-                caminho = checker.download_update(download_url)
+                caminho = checker.download_update(download_url, progress_callback=_on_progress, timeout=180)
                 
                 if caminho:
                     self.root.after(0, lambda: self._confirmar_instalacao(caminho, checker))
@@ -1558,29 +1659,24 @@ class OCRguiModerna:
                         "Erro no Download",
                         "Falha ao baixar a atualização. Tente novamente."
                     ))
-                    self.root.after(0, lambda: self.update_btn.configure(
-                        state="normal", text="Verificar Atualizações"
-                    ))
+                    self.root.after(0, self._restaurar_botao_update_padrao)
             except Exception as e:
                 self.root.after(0, lambda: messagebox.showerror(
                     "Erro no Download",
                     f"Erro ao baixar atualização:\n{e}"
                 ))
-                self.root.after(0, lambda: self.update_btn.configure(
-                    state="normal", text="Verificar Atualizações"
-                ))
+                self.root.after(0, self._restaurar_botao_update_padrao)
         
         threading.Thread(target=download_thread, daemon=True).start()
     
     def _confirmar_instalacao(self, caminho_arquivo, checker):
         """Confirma instalação da atualização"""
-        self.update_btn.configure(state="normal", text="Verificar Atualizações")
+        self._restaurar_botao_update_padrao()
         
         mensagem = (
-            f"Download concluído!\n\n"
-            f"Arquivo salvo em:\n{caminho_arquivo}\n\n"
-            f"Deseja instalar agora?\n"
-            f"(O aplicativo será fechado para aplicar a atualização)"
+            f"Download concluído com sucesso!\n\n"
+            f"Deseja aplicar a atualização e reiniciar o programa agora?\n"
+            f"(Seu banco de dados, documentos e configurações serão preservados)"
         )
         
         resposta = messagebox.askyesno(
