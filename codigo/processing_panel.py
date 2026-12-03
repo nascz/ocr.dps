@@ -5,13 +5,13 @@ Barra de Progresso e Log Estruturado em Tempo Real. Sem emojis.
 
 import os
 import threading
+import tkinter as tk
 from tkinter import filedialog, messagebox
 from typing import Callable, Optional, Set
 
 import customtkinter as ctk
 
 from .theme import DarkScrolledText, PALETA
-from .ocr_engines import listar_disponiveis
 
 
 class ProcessingPanel(ctk.CTkFrame):
@@ -113,13 +113,6 @@ class ProcessingPanel(ctk.CTkFrame):
             text_color=PALETA["texto_secundario"],
         ).pack(side="left", padx=(10, 4), pady=6)
 
-        mapa_nomes = {
-            "tesseract": "Tesseract",
-            "ollama_vision": "Ollama Vision",
-            "easyocr": "EasyOCR",
-            "paddleocr": "PaddleOCR",
-        }
-        motores_disp = [mapa_nomes.get(m, m.capitalize()) for m in listar_disponiveis()]
         opcoes_menu = ["Tesseract", "Ollama Vision", "EasyOCR", "PaddleOCR"]
         self.motor_menu = ctk.CTkOptionMenu(
             opts_bar,
@@ -163,13 +156,14 @@ class ProcessingPanel(ctk.CTkFrame):
         )
         self.sw_classif_ia.pack(side="left", padx=(0, 8), pady=6)
 
-        disp_txt = ", ".join(motores_disp) if motores_disp else "Tesseract"
-        ctk.CTkLabel(
+        self.lbl_motores_ativos = ctk.CTkLabel(
             opts_bar,
-            text=f"Ativo: {disp_txt}",
+            text="Ativo: verificando...",
             font=("Consolas", 9),
             text_color=PALETA["texto_terciario"],
-        ).pack(side="right", padx=10)
+        )
+        self.lbl_motores_ativos.pack(side="right", padx=10)
+        self._atualizar_motores_disponiveis_async()
 
         # 3. Terminal de Extração
         terminal_container = ctk.CTkFrame(
@@ -296,6 +290,49 @@ class ProcessingPanel(ctk.CTkFrame):
             corner_radius=5,
         ).grid(row=0, column=3, padx=(3, 0), sticky="ew")
 
+    def _after_safe(self, delay_ms: int, fn: Callable[[], None]):
+        try:
+            if not self.winfo_exists():
+                return None
+
+            def _exec():
+                try:
+                    if not self.winfo_exists():
+                        return
+                    fn()
+                except tk.TclError:
+                    pass
+                except Exception:
+                    pass
+
+            return self.after(delay_ms, _exec)
+        except (tk.TclError, Exception):
+            return None
+
+    def _atualizar_motores_disponiveis_async(self):
+        mapa_nomes = {
+            "tesseract": "Tesseract",
+            "ollama_vision": "Ollama Vision",
+            "easyocr": "EasyOCR",
+            "paddleocr": "PaddleOCR",
+        }
+
+        def _bg():
+            try:
+                from .ocr_engines import listar_disponiveis
+                disp = [mapa_nomes.get(m, m.capitalize()) for m in listar_disponiveis()]
+                disp_txt = ", ".join(disp) if disp else "Tesseract"
+            except Exception:
+                disp_txt = "Tesseract"
+
+            def _apply():
+                if hasattr(self, "lbl_motores_ativos"):
+                    self.lbl_motores_ativos.configure(text=f"Ativo: {disp_txt}")
+
+            self._after_safe(0, _apply)
+
+        threading.Thread(target=_bg, daemon=True).start()
+
     def _save_text(self, imagem: str, texto: str):
         nome_salvar = os.path.splitext(imagem)[0] + "_texto.txt"
         caminho_salvar = os.path.join(self.resultados_dir, nome_salvar)
@@ -306,7 +343,7 @@ class ProcessingPanel(ctk.CTkFrame):
             pass
 
     def _append_safe(self, txt: str, tag: str = ""):
-        self.after(0, lambda t=txt, g=tag: self._append(t, g))
+        self._after_safe(0, lambda t=txt, g=tag: self._append(t, g))
 
     def _append(self, txt: str, tag: str = ""):
         try:
@@ -346,6 +383,7 @@ class ProcessingPanel(ctk.CTkFrame):
 
         tamanho_bytes = os.path.getsize(caminho_completo) if os.path.exists(caminho_completo) else 0
 
+        fallback_log_str = ""
         if ext == ".pdf":
             from .pdf_tools import extract_pdf_text
             texto = extract_pdf_text(caminho_completo)
@@ -370,10 +408,12 @@ class ProcessingPanel(ctk.CTkFrame):
             pre = diag.get("pre_analise", {}) if isinstance(diag, dict) else {}
             verif = diag.get("verificacao", {}) if isinstance(diag, dict) else {}
             rev_ia = diag.get("revisao_ia", {}) if isinstance(diag, dict) else {}
-            tempo_s = (res_ocr.tempos_ms.get("total", 0.0) or 0.0) / 1000.0
+            fb_info = diag.get("fallback_motores", {}) if isinstance(diag, dict) else {}
+            tempo_s = (res_ocr.tempos_ms.get("total_pipeline") or res_ocr.tempos_ms.get("total") or 0.0) / 1000.0
 
             perfil = pre.get("perfil", "padrao")
             cand = diag.get("candidato_escolhido", "binaria")
+            motor_vencedor = diag.get("motor", motor_escolhido)
             autorot = diag.get("auto_rotacao", {}) if isinstance(diag, dict) else {}
             ang_auto = autorot.get("angulo", 0) if isinstance(autorot, dict) else 0
             sc_verif = verif.get("score", 0.0)
@@ -381,7 +421,7 @@ class ProcessingPanel(ctk.CTkFrame):
             int_tag = f" [{status_int}]" if status_int else ""
             rot_info = f" | auto_rot={ang_auto} graus" if ang_auto else ""
             detalhe_str = (
-                f"  Pré-análise: perfil={perfil} (nitidez={pre.get('nitidez', '-')}, filtro={cand}{rot_info})\n"
+                f"  Pré-análise: perfil={perfil} (nitidez={pre.get('nitidez', '-')}, filtro={cand}, motor={motor_vencedor}{rot_info})\n"
                 f"  Métricas   : confiança={conf_ocr:.1f}% | integridade={sc_verif:.2f}{int_tag} | tempo={tempo_s:.2f}s"
             )
             if rev_ia and (rev_ia.get("linhas_corrigidas", 0) > 0 or rev_ia.get("rejeitadas_guardiao", 0) > 0):
@@ -390,21 +430,34 @@ class ProcessingPanel(ctk.CTkFrame):
                     f" (guardião bloqueou {rev_ia.get('rejeitadas_guardiao', 0)})"
                 )
 
+            if isinstance(diag, dict) and (diag.get("inspecao_alternativa_acionada") or fb_info.get("acionado")):
+                motivo_fb = fb_info.get("motivo_inicial") or "qualidade_baixa_ou_nao_reconhecido"
+                tentados = ", ".join(fb_info.get("motores_tentados") or diag.get("motores_tentados") or [motor_vencedor])
+                fallback_log_str = (
+                    f"  [INSPEÇÃO ALTERNATIVA] Motivo={motivo_fb} | Tentados=[{tentados}] | "
+                    f"Motor vencedor={motor_vencedor}\n"
+                )
+
         self._save_text(nome_arquivo, texto)
 
-        # Classificação multiclasse (padrão + IA local se ambíguo e habilitado)
-        from .document_classifier import classificar_documento
-        tipo_det, conf_tipo = classificar_documento(
+        # Classificação seletiva multiclasse (prioritários + secundários + sinalização de não reconhecido)
+        from .document_classifier import classificar_documento_detalhado
+        db_path = getattr(getattr(self.gerenciador, "db", None), "db_path", None)
+        det_clf = classificar_documento_detalhado(
             texto=texto,
             nome_arquivo=nome_arquivo,
             usar_ia_local=usar_classif_ia,
+            modo_seletivo=True,
+            db_path=db_path,
         )
+        tipo_det = det_clf["tipo"]
+        conf_tipo = float(det_clf["confianca"])
 
         # Verificar duplicidade antes de gravar para alertar o operador em tempo real
         alerta_dup_str = ""
         try:
             from .duplicidade import verificar_duplicidade
-            dup_res = verificar_duplicidade(texto=texto, nome_arquivo_atual=nome_arquivo)
+            dup_res = verificar_duplicidade(texto=texto, nome_arquivo_atual=nome_arquivo, db_path=db_path)
             ocorrencias_dup = dup_res.get("ocorrencias", [])
             if ocorrencias_dup:
                 oc0 = ocorrencias_dup[0]
@@ -427,9 +480,27 @@ class ProcessingPanel(ctk.CTkFrame):
 
         pct_tipo = int(conf_tipo * 100)
         self._append_safe(detalhe_str + "\n", "detalhe")
+        if fallback_log_str:
+            self._append_safe(fallback_log_str, "aviso")
         if alerta_dup_str:
             self._append_safe(alerta_dup_str, "aviso")
-        self._append_safe(f"  Classificado: [{tipo_det.upper()}] ({pct_tipo}%) -> Salvo e indexado no RAG\n\n", "sucesso")
+
+        if not det_clf.get("reconhecido"):
+            motivo_nr = det_clf.get("motivo_nao_reconhecido") or "fora_de_escopo"
+            self._append_safe(
+                f"  [DOCUMENTO NÃO RECONHECIDO] ({pct_tipo}%, motivo={motivo_nr}) -> Salvo para revisão\n\n",
+                "aviso",
+            )
+        elif det_clf.get("prioritario"):
+            self._append_safe(
+                f"  [PRIORITÁRIO] Classificado: [{tipo_det.upper()}] ({pct_tipo}%) -> Salvo e indexado no RAG\n\n",
+                "sucesso",
+            )
+        else:
+            self._append_safe(
+                f"  [SECUNDÁRIO] Classificado: [{tipo_det.upper()}] ({pct_tipo}%) -> Salvo e indexado no RAG\n\n",
+                "sucesso",
+            )
         return True
 
     def _iniciar_spinner_status(self, msg: str):
@@ -437,20 +508,20 @@ class ProcessingPanel(ctk.CTkFrame):
         self._spinner_idx = 0
 
         def _tick():
-            if not self.processando:
-                self._spinner_job = None
-                return
-            quadros = ("|", "/", "-", "\\")
-            simb = quadros[self._spinner_idx % len(quadros)]
-            self._spinner_idx += 1
             try:
+                if not self.winfo_exists() or not self.processando:
+                    self._spinner_job = None
+                    return
+                quadros = ("|", "/", "-", "\\")
+                simb = quadros[self._spinner_idx % len(quadros)]
+                self._spinner_idx += 1
                 self.lbl_pipeline_status.configure(
                     text=f"[{simb}] {self._status_base_txt}",
                     text_color=PALETA["accent"],
                 )
-            except Exception:
-                return
-            self._spinner_job = self.after(140, _tick)
+                self._spinner_job = self._after_safe(140, _tick)
+            except (tk.TclError, Exception):
+                self._spinner_job = None
 
         if self._spinner_job is not None:
             try:
@@ -463,20 +534,9 @@ class ProcessingPanel(ctk.CTkFrame):
         self._limpar_terminal()
         total = len(lista_arquivos)
         self._append(f"Iniciando pipeline para {total} documento(s)...\n\n", "titulo")
-        motor_key = (self.motor_var.get() or "tesseract").strip().lower().replace(" ", "_")
-        disp_set = set(listar_disponiveis())
-        if motor_key == "ollama_vision" and "ollama_vision" not in disp_set:
-            self._append(
-                "[AVISO] Motor Ollama Vision indisponivel (nenhum modelo de visao instalado). "
-                "Rode no terminal: ollama pull qwen2.5vl:3b — usando fallback Tesseract.\n\n",
-                "aviso",
-            )
-        elif motor_key in ("easyocr", "paddleocr") and motor_key not in disp_set:
-            self._append(
-                f"[AVISO] Motor opcional '{self.motor_var.get()}' não instalado neste ambiente "
-                "(veja requirements-ocr-extra.txt) — usando fallback Tesseract.\n\n",
-                "aviso",
-            )
+        motor_nome_ui = self.motor_var.get() or "Tesseract"
+        motor_key = motor_nome_ui.strip().lower().replace(" ", "_")
+
         self.processando = True
         self.progress.set(0.0)
         try:
@@ -488,6 +548,24 @@ class ProcessingPanel(ctk.CTkFrame):
         self.btn_all.configure(state="disabled")
 
         def _worker():
+            try:
+                from .ocr_engines import listar_disponiveis
+                disp_set = set(listar_disponiveis())
+                if motor_key == "ollama_vision" and "ollama_vision" not in disp_set:
+                    self._append_safe(
+                        "[AVISO] Motor Ollama Vision indisponivel (nenhum modelo de visao instalado). "
+                        "Rode no terminal: ollama pull qwen2.5vl:3b — usando fallback seguro.\n\n",
+                        "aviso",
+                    )
+                elif motor_key in ("easyocr", "paddleocr") and motor_key not in disp_set:
+                    self._append_safe(
+                        f"[AVISO] Motor opcional '{motor_nome_ui}' não instalado neste ambiente "
+                        "(veja requirements-ocr-extra.txt) — usando fallback seguro.\n\n",
+                        "aviso",
+                    )
+            except Exception:
+                pass
+
             processadas = 0
             erros = 0
             for idx, arq in enumerate(lista_arquivos, start=1):
@@ -498,7 +576,7 @@ class ProcessingPanel(ctk.CTkFrame):
                     if ok:
                         processadas += 1
                         if callable(self.on_documento_processado):
-                            self.after(0, self.on_documento_processado)
+                            self._after_safe(0, self.on_documento_processado)
                     else:
                         self._append_safe(f"  Falha: nenhum texto legível extraído de {arq}\n\n", "erro")
                         erros += 1
@@ -507,11 +585,17 @@ class ProcessingPanel(ctk.CTkFrame):
                     erros += 1
                 prog = idx / float(total)
                 pct_val = int(prog * 100)
-                self.after(0, lambda p=prog, pc=pct_val: (self.progress.set(p), self.lbl_pipeline_pct.configure(text=f"{pc}%")))
+                self._after_safe(
+                    0,
+                    lambda p=prog, pc=pct_val: (
+                        self.progress.set(p),
+                        self.lbl_pipeline_pct.configure(text=f"{pc}%"),
+                    ),
+                )
 
             self._append_safe("-" * 58 + "\n", "detalhe")
             self._append_safe(f"CONCLUÍDO: {processadas} extraído(s) com sucesso | {erros} falha(s)\n", "resumo")
-            self.after(0, lambda: self._finalizar_processamento(processadas, erros))
+            self._after_safe(0, lambda: self._finalizar_processamento(processadas, erros))
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -601,13 +685,13 @@ class ProcessingPanel(ctk.CTkFrame):
                     tamanho_bytes=os.path.getsize(pdf_path),
                 )
 
-                self.after(0, lambda: self.progress.set(1.0))
+                self._after_safe(0, lambda: self.progress.set(1.0))
                 self._append_safe(
                     f"PDF classificado como [{tipo_det.upper()}] ({int(conf_t*100)}%) e indexado no RAG!\n\n{conteudo[:650]}...\n",
                     "sucesso",
                 )
                 if callable(self.on_documento_processado):
-                    self.after(0, self.on_documento_processado)
+                    self._after_safe(0, self.on_documento_processado)
             except Exception as e:
                 self._append_safe(f"Erro ao processar PDF: {e}\n", "erro")
 

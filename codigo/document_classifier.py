@@ -93,6 +93,14 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
             r"avos\s+maternos",
             r"gemeo",
         ],
+        "fuzzy": [
+            "certidao de nascimento",
+            "declaracao de nascido vivo",
+            "data de nascimento por extenso",
+            "nascido(a) aos",
+            "avos paternos",
+            "avos maternos",
+        ],
         "peso_base": 0.98,
     },
     "certidão de casamento": {
@@ -102,11 +110,19 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
             r"comunhao\s+(?:parcial|universal)\s+de\s+bens",
             r"nome\s+que\s+passou\s+a\s+usar",
             r"contraentes",
+            r"data\s+da\s+celebracao",
         ],
         "secundarios": [
             r"registro\s+civil\s+das\s+pessoas\s+naturais",
             r"conjuge",
             r"celebracao",
+        ],
+        "fuzzy": [
+            "certidao de casamento",
+            "regime de bens",
+            "comunhao parcial de bens",
+            "nome que passou a usar",
+            "data da celebracao",
         ],
         "peso_base": 0.98,
     },
@@ -169,18 +185,24 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
     },
     "cpf / comprovante cadastral": {
         "primarios": [
-            r"comprovante\s+de\s+situacao\s+cadastral\s+no\s+cpf",
-            r"cadastro\s+de\s+pessoas\s+fisicas",
+            r"comprovante\s+de\s+(?:inscricao\s+e\s+de\s+)?situacao\s+cadastral\s+no\s+cpf",
+            r"cadastro\s+de\s+pessoas?\s+fisicas?",
+            r"secretaria\s+da\s+receita\s+federal",
             r"situacao\s+cadastral\s*:\s*regular",
             r"ministerio\s+da\s+fazenda[\s\S]{0,80}cpf",
+            r"\bcic\b[\s\S]{0,80}(?:cpf|receita\s+federal|ministerio\s+da\s+fazenda|pessoa\s+fisica|nascimento)",
         ],
         "secundarios": [
             r"receita\s+federal",
             r"ministerio\s+da\s+fazenda",
+            r"\bcic\b",
+            r"numero\s+de\s+inscricao\s+no\s+cpf",
         ],
         "fuzzy": [
             "ministerio da fazenda",
             "cadastro de pessoas fisicas",
+            "cadastro de pessoa fisica",
+            "secretaria da receita federal",
             "comprovante de situacao cadastral",
         ],
         "peso_base": 0.96,
@@ -636,6 +658,53 @@ CATALOGO_TIPOS: Dict[str, Dict[str, Any]] = {
 }
 
 
+TIPOS_PRIORITARIOS: Tuple[str, ...] = (
+    # Civis / Identificação
+    "cpf / comprovante cadastral",
+    "rg / identidade",
+    "certidão de nascimento",
+    "certidão de casamento",
+    "certidão de óbito",
+    "certidão / registro cartorial",
+    # Escolares / Acadêmicos
+    "histórico escolar",
+    "declaração de matrícula",
+    "boletim",
+    "certificado de conclusão",
+    "diploma",
+    "declaração de frequência",
+    "ata de resultados",
+    "requerimento acadêmico",
+    "atividade / avaliação acadêmica",
+    "trabalho acadêmico / tcc",
+)
+
+TIPOS_SECUNDARIOS_CADASTRADOS: Tuple[str, ...] = (
+    "cnh",
+    "título de eleitor",
+    "guia / taxa municipal",
+    "artigo",
+    "livro",
+    "ofício / portaria",
+    "declaração / procuração",
+    "cartão sus / saúde",
+    "atestado / laudo médico",
+    "fatura",
+    "boleto / comprovante",
+    "recibo",
+    "contrato",
+    "autorização",
+    "currículo",
+    "holerite / trabalhista",
+    "relatório",
+    "formulário",
+)
+
+LIMIAR_RECONHECIMENTO_PADRAO = 0.45
+_BONUS_PRIORITARIO_SELETIVO = 0.06
+_TETO_BONUS_APRENDIZADO = 0.35
+
+
 def _pista_por_nome_arquivo(nome_arquivo: str) -> Optional[Tuple[str, float]]:
     nome_norm = _normalizar(nome_arquivo)
     if not nome_norm:
@@ -657,39 +726,199 @@ def _pista_por_nome_arquivo(nome_arquivo: str) -> Optional[Tuple[str, float]]:
     ]
     for chave, tipo_alvo in pistas_nome:
         if chave in nome_norm:
-            return (tipo_alvo, 0.58)
+            return (tipo_alvo, 0.38)
     if re.search(r"\b\d{4}\.\d{4,5}v\d+\b", nome_norm):
-        # Padrão arXiv (ex.: 2011.13534v2.pdf)
-        return ("artigo", 0.65)
+        # Padrão arXiv (ex.: 2011.13534v2.pdf) — apoio secundário apenas
+        return ("artigo", 0.40)
     return None
+
+
+def _contar_alfanumericos(texto: str) -> int:
+    return sum(1 for c in (texto or "") if c.isalnum())
+
+
+def _obter_limiar_reconhecimento() -> float:
+    try:
+        from .config import get_config_value
+        val = float(get_config_value("classificador_limiar_reconhecimento", LIMIAR_RECONHECIMENTO_PADRAO))
+        return min(max(val, 0.1), 0.95)
+    except Exception:
+        return LIMIAR_RECONHECIMENTO_PADRAO
+
+
+def _obter_seletividade_estrita_padrao() -> bool:
+    try:
+        from .config import get_config_value
+        return bool(get_config_value("seletividade_estrita_prioritarios", False))
+    except Exception:
+        return False
+
+
+def classificar_documento_detalhado(
+    texto: str,
+    nome_arquivo: str = "",
+    usar_ia_local: bool = True,
+    modo_seletivo: bool = True,
+    apenas_prioritarios: Optional[bool] = None,
+    db_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Classifica documento com seletividade explícita para tipos cadastrados.
+
+    Retorna dicionário estruturado com escopo ('prioritario' | 'secundario' | 'nao_reconhecido'),
+    sinalização clara de 'documento não reconhecido' quando fora de escopo ou abaixo do limiar,
+    e flag 'precisa_inspecao_alternativa' para acionar fallback seguro entre motores.
+    """
+    texto_str = "" if texto is None else str(texto)
+    pista = _pista_por_nome_arquivo(nome_arquivo)
+    estrito = _obter_seletividade_estrita_padrao() if apenas_prioritarios is None else bool(apenas_prioritarios)
+    limiar = _obter_limiar_reconhecimento()
+
+    # Regra 1: texto vazio ou < 10 alfanuméricos nunca é promovido pelo nome do arquivo
+    if not texto_str.strip() or _contar_alfanumericos(texto_str) < 10:
+        cands_vazios = [(pista[0], round(min(pista[1], 0.40), 3))] if pista else []
+        motivo_vazio = "texto_vazio" if not texto_str.strip() else "texto_insuficiente"
+        return {
+            "tipo": "documento não reconhecido",
+            "confianca": 0.0,
+            "macro_categoria": obter_macro_categoria("documento não reconhecido"),
+            "reconhecido": False,
+            "escopo": "nao_reconhecido",
+            "prioritario": False,
+            "motivo_nao_reconhecido": motivo_vazio,
+            "precisa_inspecao_alternativa": True,
+            "candidatos": cands_vazios,
+        }
+
+    texto_norm = _normalizar(texto_str)
+    scores = _pontuar_catalogo(texto_norm, usar_fuzzy=True)
+
+    # Resgate de texto legado invertido (180°) se nada pontuou em orientação normal
+    if not scores and len(texto_norm) >= 12:
+        texto_180 = _decodificar_sinais_180(texto_str)
+        scores_180 = _pontuar_catalogo(texto_180, usar_fuzzy=True, limiar_fuzzy=78.0)
+        for t_180, s_180 in scores_180.items():
+            scores[t_180] = round(min(s_180 * 0.90, 0.88), 3)
+
+    # Gancho seguro M2->M3: aprendizado incremental local-first (bônus calibrado <= 0.35)
+    try:
+        from .aprendizado_incremental import obter_penalidades_aprendizado, pontuar_aprendizado
+        bonus_aprend = pontuar_aprendizado(texto_norm, db_path=db_path) or {}
+        for classe_ap, val_ap in bonus_aprend.items():
+            classe_k = str(classe_ap or "").strip().lower()
+            if classe_k in CATALOGO_TIPOS:
+                boost = min(max(float(val_ap), 0.0), _TETO_BONUS_APRENDIZADO)
+                if boost > 0.0:
+                    novo_sc = scores.get(classe_k, 0.0) + boost
+                    if boost >= 0.22:
+                        # Forte correspondência a exemplo ensinado: garante superação do limiar mínimo
+                        novo_sc = max(novo_sc, 0.50 + (boost - 0.22))
+                    scores[classe_k] = min(0.97, novo_sc)
+
+        penalidades_aprend = obter_penalidades_aprendizado(texto_norm, db_path=db_path) or {}
+        for classe_ant, val_pen in penalidades_aprend.items():
+            classe_ant_k = str(classe_ant or "").strip().lower()
+            if classe_ant_k in scores and float(val_pen) > 0.0:
+                scores[classe_ant_k] = max(0.0, scores[classe_ant_k] - min(0.38, float(val_pen)))
+    except ImportError:
+        pass
+    except Exception:
+        pass
+
+    # Bônus calibrado de especificidade/desempate para TIPOS_PRIORITARIOS em modo seletivo
+    if modo_seletivo:
+        for tipo_cand in list(scores.keys()):
+            if tipo_cand in TIPOS_PRIORITARIOS and scores[tipo_cand] > 0.0:
+                scores[tipo_cand] = min(0.97, scores[tipo_cand] + _BONUS_PRIORITARIO_SELETIVO)
+
+    candidatos: List[Tuple[str, float]] = sorted(
+        [(t, round(min(float(s), 0.97), 3)) for t, s in scores.items() if float(s) > 0.0],
+        key=lambda item: item[1],
+        reverse=True,
+    )
+
+    if candidatos:
+        melhor_tipo, melhor_conf = candidatos[0]
+    else:
+        melhor_tipo, melhor_conf = ("outros", 0.30)
+        if pista:
+            pista_tipo, pista_conf = pista
+            pista_cap = round(min(float(pista_conf), 0.40), 3)
+            candidatos = [(pista_tipo, pista_cap)]
+            melhor_tipo, melhor_conf = (pista_tipo, pista_cap)
+
+    # Fallback IA local somente quando padrão é insuficiente e explicitamente permitido
+    if melhor_conf < 0.62 and usar_ia_local:
+        tipo_ia, conf_ia = _classificar_por_ia(texto_str)
+        if tipo_ia not in ("desconhecido", "outros", "documento não reconhecido") and conf_ia > melhor_conf:
+            melhor_tipo = tipo_ia
+            melhor_conf = round(float(conf_ia), 3)
+            candidatos = [(melhor_tipo, melhor_conf)] + [c for c in candidatos if c[0] != melhor_tipo]
+
+    # Decisão final de seletividade
+    if modo_seletivo:
+        if melhor_tipo in ("outros", "desconhecido", "documento não reconhecido", "") or melhor_conf < limiar:
+            motivo = "sem_correspondencia_no_catalogo" if not scores else "abaixo_do_limiar"
+            return {
+                "tipo": "documento não reconhecido",
+                "confianca": round(melhor_conf if candidatos else 0.0, 3),
+                "macro_categoria": obter_macro_categoria("documento não reconhecido"),
+                "reconhecido": False,
+                "escopo": "nao_reconhecido",
+                "prioritario": False,
+                "motivo_nao_reconhecido": motivo,
+                "precisa_inspecao_alternativa": True,
+                "candidatos": candidatos,
+            }
+
+        if estrito and melhor_tipo not in TIPOS_PRIORITARIOS:
+            return {
+                "tipo": "documento não reconhecido",
+                "confianca": round(melhor_conf, 3),
+                "macro_categoria": obter_macro_categoria("documento não reconhecido"),
+                "reconhecido": False,
+                "escopo": "nao_reconhecido",
+                "prioritario": False,
+                "motivo_nao_reconhecido": "fora_dos_tipos_prioritarios",
+                "precisa_inspecao_alternativa": True,
+                "candidatos": candidatos,
+            }
+
+    eh_prio = melhor_tipo in TIPOS_PRIORITARIOS
+    escopo = "prioritario" if eh_prio else ("secundario" if melhor_tipo in TIPOS_SECUNDARIOS_CADASTRADOS else "nao_reconhecido")
+    return {
+        "tipo": melhor_tipo,
+        "confianca": round(min(melhor_conf, 0.97), 3),
+        "macro_categoria": obter_macro_categoria(melhor_tipo),
+        "reconhecido": True,
+        "escopo": escopo,
+        "prioritario": eh_prio,
+        "motivo_nao_reconhecido": "",
+        "precisa_inspecao_alternativa": False,
+        "candidatos": candidatos,
+    }
 
 
 def classificar_documento(
     texto: str,
     nome_arquivo: str = "",
-    usar_ia_local: bool = True
+    usar_ia_local: bool = True,
+    *,
+    db_path: Optional[str] = None,
 ) -> Tuple[str, float]:
     """
     Classifica um documento combinando padrões exatos, similaridade fuzzy tolerante a OCR,
-    regras estruturais de frente/verso, resgate de texto invertido (180°) e fallback IA.
+    regras estruturais de frente/verso, resgate de texto invertido (180°), aprendizado
+    incremental e fallback IA, retornando (tipo, confianca).
     """
-    if not texto or not str(texto).strip():
-        pista = _pista_por_nome_arquivo(nome_arquivo)
-        if pista:
-            return pista
-        return ("desconhecido", 0.0)
-
-    texto_str = str(texto)
-    tipo_padrao, confianca_padrao = _classificar_por_padrao(texto_str, nome_arquivo)
-
-    if confianca_padrao >= 0.62 or not usar_ia_local:
-        return (tipo_padrao, confianca_padrao)
-
-    tipo_ia, confianca_ia = _classificar_por_ia(texto_str)
-    if tipo_ia not in ("desconhecido", "outros") and confianca_ia > confianca_padrao:
-        return (tipo_ia, confianca_ia)
-
-    return (tipo_padrao, confianca_padrao)
+    det = classificar_documento_detalhado(
+        texto=texto,
+        nome_arquivo=nome_arquivo,
+        usar_ia_local=usar_ia_local,
+        modo_seletivo=True,
+        apenas_prioritarios=False,
+        db_path=db_path,
+    )
+    return (det["tipo"], det["confianca"])
 
 
 def _pontuar_catalogo(texto_norm: str, usar_fuzzy: bool = True, limiar_fuzzy: float = 83.5) -> Dict[str, float]:
@@ -713,7 +942,8 @@ def _pontuar_catalogo(texto_norm: str, usar_fuzzy: bool = True, limiar_fuzzy: fl
         hits_fuzzy = 0
         if usar_fuzzy and fuzz is not None and hits_prim == 0 and len(texto_compacto) >= 12:
             for ancor_f in fuzzy_list:
-                if fuzz.partial_ratio(ancor_f, texto_compacto) >= limiar_fuzzy:
+                limiar_efetivo = max(limiar_fuzzy, 87.5) if ancor_f.startswith("certidao de ") else limiar_fuzzy
+                if fuzz.partial_ratio(ancor_f, texto_compacto) >= limiar_efetivo:
                     hits_fuzzy += 1
 
         # Regra estrutural para verso de RG (sem cabeçalho 'Carteira de Identidade'):
@@ -726,10 +956,25 @@ def _pontuar_catalogo(texto_norm: str, usar_fuzzy: bool = True, limiar_fuzzy: fl
             if tem_filiacao and hits_sec >= 2:
                 bonus_estrutural = 0.55
 
+        # Regra estrutural para cartão CPF antigo / comprovante minimalista sem cabeçalho completo
+        if tipo == "cpf / comprovante cadastral" and hits_prim == 0 and hits_fuzzy == 0:
+            tem_cpf_num = bool(re.search(r"\bcpf\b[^\n]{0,40}\d{3}[.,]?\d{3}[.,]?\d{3}-\d{2}", texto_norm))
+            tem_dados_pessoais = bool(re.search(r"\bnome\b", texto_norm)) and bool(
+                re.search(r"(?:nascimento|inscricao|regular)", texto_norm)
+            )
+            tem_outro_doc = bool(
+                re.search(
+                    r"(?:carteira\s+de\s+identidade|registro\s+geral|certidao\s+de|habilitacao|historico\s+escolar|boletim|declaracao\s+de\s+matricula)",
+                    texto_norm,
+                )
+            )
+            if tem_cpf_num and tem_dados_pessoais and not tem_outro_doc:
+                bonus_estrutural = 0.55
+
         if hits_prim == 0 and hits_fuzzy == 0 and bonus_estrutural == 0.0 and hits_sec < 3:
             continue
 
-        bruto = (hits_prim * 0.45) + (hits_fuzzy * 0.38) + (hits_sec * 0.14) + bonus_estrutural
+        bruto = (hits_prim * 0.52) + (hits_fuzzy * 0.46) + (hits_sec * 0.14) + bonus_estrutural
         if (hits_prim + hits_fuzzy) >= 2:
             bruto += 0.18
         scores[tipo] = min(0.97, bruto * peso_base)
@@ -853,7 +1098,8 @@ MAPA_MACRO_CATEGORIAS: Dict[str, str] = {
     "currículo": "Recursos Humanos",
     "holerite / trabalhista": "Recursos Humanos",
 
-    # Outros
+    # Outros / Não reconhecido
+    "documento não reconhecido": "Fora de Escopo / Não Reconhecido",
     "outros": "Administrativo / Geral",
     "desconhecido": "Administrativo / Geral",
 }
@@ -904,6 +1150,7 @@ def obter_icone_tipo(tipo_documento: str) -> str:
         "holerite / trabalhista": "[RH]",
         "relatório": "[REL]",
         "formulário": "[FORM]",
+        "documento não reconhecido": "[NAO_REC]",
         "outros": "[DOC]",
         "desconhecido": "[?]",
     }

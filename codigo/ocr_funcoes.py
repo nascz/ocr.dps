@@ -14,10 +14,14 @@ import cv2
 import numpy as np
 import pytesseract
 from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageFilter
-from typing import Optional, Tuple, List, Dict, Callable, NamedTuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
 import logging
 
 logger = logging.getLogger(__name__)
+
+ORDEM_FALLBACK_VISUAL: Tuple[str, ...] = ("ollama_vision", "easyocr", "paddleocr", "tesseract")
+MAX_TENTATIVAS_MOTOR = 3
+_MAX_LADO_VISUAL_PX = 2200
 
 
 class ResultadoOCR(NamedTuple):
@@ -309,13 +313,525 @@ def processar_imagem(
     return resultado.texto if resultado.texto else None
 
 
+def _contar_chars_uteis(texto: str) -> int:
+    return sum(1 for c in (texto or "") if c.isalnum())
+
+
+def _obter_cadeia_fallback_motores() -> Tuple[str, ...]:
+    try:
+        from .config import get_config_value
+        val = get_config_value("cadeia_motores_fallback", ORDEM_FALLBACK_VISUAL)
+        if isinstance(val, str):
+            itens = [p.strip().lower().replace(" ", "_") for p in val.split(",") if p.strip()]
+            return tuple(itens) if itens else ORDEM_FALLBACK_VISUAL
+        if isinstance(val, (list, tuple)):
+            itens = [str(p).strip().lower().replace(" ", "_") for p in val if str(p).strip()]
+            return tuple(itens) if itens else ORDEM_FALLBACK_VISUAL
+    except Exception:
+        pass
+    return ORDEM_FALLBACK_VISUAL
+
+
+def _triagem_rapida_seletividade(texto: str, nome_arquivo: str) -> Dict[str, Any]:
+    """Triagem determinística sem LLM para decidir necessidade de fallback visual."""
+    try:
+        from .document_classifier import classificar_documento_detalhado
+        return classificar_documento_detalhado(
+            texto=texto or "",
+            nome_arquivo=nome_arquivo,
+            usar_ia_local=False,
+            modo_seletivo=True,
+        )
+    except Exception:
+        return {
+            "tipo": "documento não reconhecido",
+            "confianca": 0.0,
+            "reconhecido": False,
+            "escopo": "nao_reconhecido",
+            "prioritario": False,
+            "precisa_inspecao_alternativa": True,
+        }
+
+
+def _avaliar_qualidade_resultado(
+    res: Optional[ResultadoOCR],
+    nome_arquivo: str,
+) -> Tuple[bool, str, Dict[str, Any], float]:
+    """Avalia se resultado precisa de inspeção alternativa e calcula score composto."""
+    if res is None or not (res.texto or "").strip():
+        clf_vazio = _triagem_rapida_seletividade("", nome_arquivo)
+        return True, "texto_vazio", clf_vazio, -1.0
+
+    texto = res.texto or ""
+    chars_uteis = _contar_chars_uteis(texto)
+    diag = res.diagnostico if isinstance(res.diagnostico, dict) else {}
+    verif = diag.get("verificacao") if isinstance(diag.get("verificacao"), dict) else None
+    sc_verif: Optional[float] = float(verif["score"]) if (verif and "score" in verif) else None
+    if sc_verif is None:
+        try:
+            from .verificacao import avaliar
+            av = avaliar(texto, registrar_metrica=False)
+            sc_verif = float(av.get("score", 0.5))
+        except Exception:
+            sc_verif = 0.5
+
+    clf = _triagem_rapida_seletividade(texto, nome_arquivo)
+    reconhecido = bool(clf.get("reconhecido"))
+
+    # Score composto para escolher o melhor resultado entre motores
+    sc_comp = (
+        (float(res.confianca_ocr) * 0.55)
+        + (sc_verif * 25.0)
+        + min(15.0, float(chars_uteis) / 15.0)
+        + (25.0 if reconhecido else 0.0)
+    )
+
+    if chars_uteis < 25:
+        return True, f"texto_curto_{chars_uteis}_chars", clf, sc_comp
+    if float(res.confianca_ocr) < 55.0:
+        return True, f"confianca_baixa_{round(float(res.confianca_ocr), 1)}", clf, sc_comp
+    if sc_verif < 0.45:
+        return True, f"verificacao_baixa_{round(sc_verif, 2)}", clf, sc_comp
+    if not reconhecido:
+        return True, "documento_nao_reconhecido", clf, sc_comp
+
+    return False, "", clf, sc_comp
+
+
+def _redimensionar_pil_teto(img: Image.Image, max_lado: int = _MAX_LADO_VISUAL_PX) -> Tuple[Image.Image, bool]:
+    w, h = img.size
+    lado = max(w, h, 1)
+    if lado <= max_lado:
+        return img, False
+    escala = float(max_lado) / float(lado)
+    nova = img.resize(
+        (max(1, int(w * escala)), max(1, int(h * escala))),
+        Image.Resampling.LANCZOS,
+    )
+    return nova, True
+
+
+def _executar_motor_alternativo(
+    motor_key: str,
+    motor_inst: Any,
+    caminho_completo: str,
+    motivo_fallback: str = "",
+) -> Tuple[Optional[ResultadoOCR], List[Dict[str, object]]]:
+    """Executa motor de OCR alternativo com isolamento de recursos e registro de métricas."""
+    pre_analise_m: Dict[str, object] = {}
+    tempos: Dict[str, float] = {}
+    img_alvo: Optional[Image.Image] = None
+    img_resized: Optional[Image.Image] = None
+    img_opened: bool = False
+
+    try:
+        if motor_key == "ollama_vision":
+            with Image.open(caminho_completo) as im_raw:
+                im_rot = ImageOps.exif_transpose(im_raw)
+                img_alvo = im_rot.convert("RGB")
+                img_opened = True
+                if im_rot is not im_raw:
+                    try:
+                        im_rot.close()
+                    except Exception:
+                        pass
+            img_alvo, resized = _redimensionar_pil_teto(img_alvo)
+            if resized:
+                img_resized = img_alvo
+            try:
+                from .preprocessamento import pre_analisar_imagem
+                img_cv = cv2.imread(caminho_completo)
+                if img_cv is not None:
+                    pre_analise_m = pre_analisar_imagem(img_cv)
+            except Exception:
+                pass
+        else:
+            try:
+                from .preprocessamento import preprocessar_para_ocr
+                res_prep = preprocessar_para_ocr(caminho_completo)
+                img_alvo = res_prep.get("cinza_normalizada") or res_prep.get("binaria")
+                tempos = dict(res_prep.get("info", {}).get("tempos_ms", {}))
+                pre_analise_m = res_prep.get("info", {}).get("pre_analise", {})
+            except Exception:
+                img_alvo = None
+
+            if img_alvo is None:
+                with Image.open(caminho_completo) as im_raw:
+                    im_rot = ImageOps.exif_transpose(im_raw)
+                    img_alvo = im_rot.convert("RGB")
+                    img_opened = True
+                    if im_rot is not im_raw:
+                        try:
+                            im_rot.close()
+                        except Exception:
+                            pass
+            img_alvo, resized = _redimensionar_pil_teto(img_alvo)
+            if resized:
+                img_resized = img_alvo
+
+        res_m = motor_inst.reconhecer(img_alvo)
+    finally:
+        if img_resized is not None:
+            try:
+                img_resized.close()
+            except Exception:
+                pass
+        if img_opened and img_alvo is not None and img_alvo is not img_resized:
+            try:
+                img_alvo.close()
+            except Exception:
+                pass
+
+    tempos["ocr"] = float(res_m.tempo_ms)
+    tempos["total"] = round(float(tempos.get("total_preprocessamento", 0.0)) + float(res_m.tempo_ms), 1)
+    texto_m = limpar_texto_ocr(res_m.texto)
+    diag_m: Dict[str, object] = {
+        "pre_analise": pre_analise_m,
+        "motor": motor_key,
+    }
+    if texto_m:
+        try:
+            from .verificacao import avaliar
+            av_m = avaliar(texto_m, palavras_confianca=res_m.palavras, registrar_metrica=False)
+            diag_m["verificacao"] = {
+                "score": av_m.get("score", 0.0),
+                "integridade_status": av_m.get("integridade_status", "MEDIA"),
+                "pct_palavras_baixa_conf": av_m.get("pct_palavras_baixa_conf", 0.0),
+                "linhas_suspeitas_qtd": len(av_m.get("linhas_suspeitas", [])),
+            }
+        except Exception:
+            pass
+
+    try:
+        from . import metricas
+        metricas.registrar(
+            etapa="ocr",
+            provedor=motor_key,
+            latencia_ms=res_m.tempo_ms,
+            status="ok" if texto_m else "vazio",
+            motivo_fallback=motivo_fallback,
+            extra={"confianca": res_m.confianca},
+        )
+    except Exception:
+        pass
+
+    if not texto_m:
+        return None, list(res_m.palavras or [])
+
+    return (
+        ResultadoOCR(
+            texto=texto_m,
+            confianca_ocr=round(float(res_m.confianca), 2),
+            tempos_ms=tempos,
+            diagnostico=diag_m,
+        ),
+        list(res_m.palavras or []),
+    )
+
+
+def _executar_tesseract(
+    caminho_completo: str,
+    motivo_fallback: str = "",
+) -> Tuple[Optional[ResultadoOCR], List[Dict[str, object]]]:
+    """Executa o pipeline padrão Tesseract + pré-processamento OpenCV + auto-rotação + multi-PSM."""
+    config = '--oem 3 --psm 3 -l por+eng'
+    tempos_ms: Dict[str, float] = {}
+
+    # ---- Pipeline novo (OpenCV + Pré-Análise) ----
+    img_adaptativa = None
+    img_max_rgb = None
+    img_bilateral = None
+    img_rgb_orig = None
+    try:
+        from .preprocessamento import preprocessar_para_ocr, avaliar_plausibilidade_orientacao
+        res = preprocessar_para_ocr(caminho_completo)
+        img_binaria = res.get("binaria")
+        img_cinza = res.get("cinza_normalizada")
+        img_adaptativa = res.get("adaptativa")
+        img_max_rgb = res.get("max_rgb")
+        img_bilateral = res.get("bilateral_clahe")
+        img_rgb_orig = res.get("rgb_original")
+        info_prep = res.get("info", {})
+        tempos_ms.update(info_prep.get("tempos_ms", {}))
+        tempos_ms["preprocessamento"] = info_prep.get("tempo_ms", 0.0)
+        tempos_ms["osd"] = info_prep.get("tempo_osd_ms", 0.0)
+    except Exception as e:
+        logger.debug("Pipeline novo falhou, usando antigo: %s", e)
+        from .preprocessamento import avaliar_plausibilidade_orientacao
+        img_binaria = preprocessar_imagem(caminho_completo)
+        img_cinza = None
+        info_prep = {}
+        tempos_ms["preprocessamento"] = 0.0
+
+    pre_analise = info_prep.get("pre_analise", {}) if isinstance(info_prep, dict) else {}
+    perfil = pre_analise.get("perfil", "scan_limpo")
+
+    from .config import get_config_value
+    limiar_segunda = float(get_config_value("conf_limiar_segunda_tentativa", 91.0))
+    ocr_timeout_s = max(5, int(get_config_value("ocr_timeout_s", 15)))
+    tempo_max_ocr_s = max(float(ocr_timeout_s) * 2.5, float(get_config_value("ocr_max_total_s", 35.0)))
+
+    t_ocr_total_0 = time.perf_counter()
+    melhor_texto: str = ""
+    melhor_conf: float = -1.0
+    melhor_palavras: List[Dict[str, object]] = []
+    candidato_escolhido = "binaria"
+
+    def _score_candidato(
+        txt_cand: str, conf_cand: float, pals_cand: Optional[List[Dict[str, object]]] = None
+    ) -> float:
+        txt_l = limpar_texto_ocr(txt_cand)
+        if not txt_l:
+            return -1.0
+        try:
+            from .verificacao import avaliar
+            sc_v = float(avaliar(txt_l, palavras_confianca=pals_cand, registrar_metrica=False).get("score", 0.5))
+        except Exception:
+            sc_v = 0.5
+        try:
+            av_o = avaliar_plausibilidade_orientacao(txt_l, conf_cand)
+            bonus_anc = min(20.0, float(av_o.get("hits_ancora", 0)) * 3.5)
+        except Exception:
+            bonus_anc = 0.0
+        bonus_len = min(14.0, len(txt_l) / 14.0)
+        return (conf_cand * 0.60) + (sc_v * 25.0) + bonus_anc + bonus_len
+
+    # Em documentos texturizados (RG, CNH, Certidão), priorizar canais sem lavagem cv2.divide
+    ordem_candidatos = []
+    if perfil == "documento_texturizado":
+        for nome_c, im_c in (
+            ("max_rgb", img_max_rgb),
+            ("rgb_original", img_rgb_orig),
+            ("bilateral_clahe", img_bilateral),
+            ("cinza_normalizada", img_cinza),
+            ("adaptativa", img_adaptativa),
+            ("binaria", img_binaria),
+        ):
+            if im_c is not None:
+                ordem_candidatos.append((nome_c, im_c))
+    else:
+        for nome_c, im_c in (
+            ("binaria", img_binaria),
+            ("cinza_normalizada", img_cinza),
+            ("max_rgb", img_max_rgb),
+            ("adaptativa", img_adaptativa),
+        ):
+            if im_c is not None:
+                ordem_candidatos.append((nome_c, im_c))
+
+    melhor_score_comp = -1.0
+    pular_continuos = False
+    canais_continuos = {"max_rgb", "rgb_original", "bilateral_clahe", "cinza_normalizada", "adaptativa"}
+
+    for idx_c, (nome_cand, img_cand) in enumerate(ordem_candidatos):
+        if pular_continuos and nome_cand in canais_continuos:
+            continue
+        if idx_c > 0 and (time.perf_counter() - t_ocr_total_0) >= tempo_max_ocr_s:
+            logger.warning("Orçamento de tempo OCR atingido em %s; encerrando competição.", os.path.basename(caminho_completo))
+            break
+        txt_atual_l = limpar_texto_ocr(melhor_texto)
+        if idx_c > 0 and melhor_conf >= limiar_segunda and len(txt_atual_l) >= 60:
+            break
+        # Em documentos texturizados, encerrar após os 3 canais principais se já há boa leitura
+        if perfil == "documento_texturizado" and idx_c >= 3 and melhor_conf >= 62.0 and len(txt_atual_l) >= 80:
+            break
+        if idx_c > 0 and melhor_conf >= 78.0 and len(txt_atual_l) >= 180:
+            try:
+                if avaliar_plausibilidade_orientacao(txt_atual_l, melhor_conf).get("orientacao_confiavel"):
+                    break
+            except Exception:
+                pass
+        try:
+            txt_c, conf_c, pals_c = _ocr_com_dados(img_cand, config, timeout=ocr_timeout_s)
+        except RuntimeError as err_ocr:
+            logger.warning("Timeout/erro Tesseract em '%s' (%s): %s", nome_cand, os.path.basename(caminho_completo), err_ocr)
+            if nome_cand in canais_continuos:
+                pular_continuos = True
+            continue
+        except Exception:
+            txt_c, conf_c, pals_c = "", 0.0, []
+        sc_c = _score_candidato(txt_c, conf_c, pals_c)
+        if sc_c > melhor_score_comp:
+            melhor_score_comp = sc_c
+            melhor_texto = txt_c or ""
+            melhor_conf = conf_c
+            melhor_palavras = pals_c
+            candidato_escolhido = nome_cand
+
+    tempo_ocr = round((time.perf_counter() - t_ocr_total_0) * 1000, 1)
+    tempos_ms["ocr"] = tempo_ocr
+
+    # ---- Auto-Rotação por Plausibilidade Linguística (0° / 180° / 90° / 270°) ----
+    info_autorot: Dict[str, object] = {"acionada": False, "angulo": 0}
+    img_ref_rot = (
+        img_binaria
+        if (pular_continuos and img_binaria is not None)
+        else next((im for im in (img_max_rgb, img_rgb_orig, img_cinza, img_binaria) if im is not None), None)
+    )
+    if img_ref_rot is not None:
+        t_rot0 = time.perf_counter()
+        ang_melhor, info_autorot = _descobrir_melhor_rotacao_plausivel(
+            img_ref_rot, melhor_texto, melhor_conf, timeout=min(10, ocr_timeout_s)
+        )
+        if ang_melhor in (90, 180, 270):
+            cands_rot = (
+                [("binaria", img_binaria)]
+                if (pular_continuos and img_binaria is not None)
+                else ordem_candidatos[:2]
+            )
+            for nome_cand, img_cand in cands_rot:
+                if img_cand is None:
+                    continue
+                img_girada = img_cand.rotate(-ang_melhor, expand=True)
+                try:
+                    txt_g, conf_g, pals_g = _ocr_com_dados(img_girada, config, timeout=ocr_timeout_s)
+                except Exception:
+                    continue
+                sc_g = _score_candidato(txt_g, conf_g, pals_g)
+                if sc_g > melhor_score_comp or int(info_autorot.get("hits_ancora_novo", 0)) >= 2:
+                    melhor_score_comp = max(melhor_score_comp, sc_g)
+                    melhor_texto = txt_g or ""
+                    melhor_conf = conf_g
+                    melhor_palavras = pals_g
+                    candidato_escolhido = f"{nome_cand}_rot{ang_melhor}"
+                    if melhor_conf >= 82.0 and len(limpar_texto_ocr(melhor_texto)) >= 60:
+                        break
+        tempo_autorot = round((time.perf_counter() - t_rot0) * 1000, 1)
+        if info_autorot.get("acionada"):
+            tempos_ms["auto_rotacao"] = tempo_autorot
+
+    tempos_ms["total"] = round(
+        tempos_ms.get("preprocessamento", 0.0)
+        + tempos_ms.get("ocr", 0.0)
+        + tempos_ms.get("auto_rotacao", 0.0),
+        1,
+    )
+
+    texto_limpo = limpar_texto_ocr(melhor_texto)
+
+    # Resgate multi-PSM: fotos com tabelas, carimbos, RG/CNH ou texto esparso costumam falhar no PSM 3
+    if melhor_conf < 65.0 or len(texto_limpo) < 60:
+        cands_resgate = []
+        for nm_r, im_r in (
+            ("binaria", img_binaria),
+            ("cinza_normalizada", img_cinza),
+            ("max_rgb", img_max_rgb),
+        ):
+            if im_r is not None:
+                cands_resgate.append((nm_r, im_r))
+            if len(cands_resgate) >= 2:
+                break
+
+        for nm_r, im_r in cands_resgate:
+            for psm in (11, 6):
+                if (time.perf_counter() - t_ocr_total_0) >= tempo_max_ocr_s:
+                    break
+                try:
+                    cfg_r = f"--oem 3 --psm {psm} -l por+eng"
+                    txt_r, conf_r, pals_r = _ocr_com_dados(im_r, cfg_r, timeout=min(10, ocr_timeout_s))
+                    txt_r_limpo = limpar_texto_ocr(txt_r or "")
+                    if not txt_r_limpo:
+                        continue
+                    sc_r = _score_candidato(txt_r, conf_r, pals_r)
+                    ganho_real = (
+                        len(txt_r_limpo) > max(len(texto_limpo) * 1.6, len(texto_limpo) + 80)
+                        and conf_r >= 35.0
+                    )
+                    if sc_r > melhor_score_comp or ganho_real:
+                        melhor_score_comp = max(melhor_score_comp, sc_r)
+                        texto_limpo = txt_r_limpo
+                        melhor_texto = txt_r
+                        melhor_conf = conf_r
+                        melhor_palavras = pals_r
+                        candidato_escolhido = f"{nm_r}_psm{psm}"
+                except Exception:
+                    continue
+
+    # Fallback extremo: se ainda ficou muito curto, tentar imagem original com PSM 6
+    if len(texto_limpo) < 40:
+        try:
+            with Image.open(caminho_completo) as im_orig_raw:
+                im_orig_rot = ImageOps.exif_transpose(im_orig_raw)
+                pil_original = im_orig_rot.convert("RGB")
+                if im_orig_rot is not im_orig_raw:
+                    try:
+                        im_orig_rot.close()
+                    except Exception:
+                        pass
+            try:
+                texto_alt, conf_alt, pals_alt = _ocr_com_dados(
+                    pil_original, '--oem 3 --psm 6 -l por+eng', timeout=ocr_timeout_s
+                )
+            finally:
+                try:
+                    pil_original.close()
+                except Exception:
+                    pass
+            texto_alt_limpo = limpar_texto_ocr(texto_alt or "")
+            if len(texto_alt_limpo) > len(texto_limpo):
+                texto_limpo = texto_alt_limpo
+                melhor_conf = conf_alt
+                melhor_palavras = pals_alt
+                candidato_escolhido = "original_psm6"
+        except Exception:
+            pass
+
+    diagnostico: Dict[str, object] = {
+        "pre_analise": pre_analise,
+        "candidato_escolhido": candidato_escolhido,
+        "auto_rotacao": info_autorot,
+        "motor": "tesseract",
+    }
+
+    if texto_limpo:
+        try:
+            from .verificacao import avaliar
+            av = avaliar(texto_limpo, palavras_confianca=melhor_palavras)
+            diagnostico["verificacao"] = {
+                "score": av.get("score", 0.0),
+                "integridade_status": av.get("integridade_status", "MEDIA"),
+                "pct_palavras_baixa_conf": av.get("pct_palavras_baixa_conf", 0.0),
+                "linhas_suspeitas_qtd": len(av.get("linhas_suspeitas", [])),
+            }
+        except Exception:
+            pass
+
+    try:
+        from . import metricas
+        metricas.registrar(
+            etapa="ocr",
+            provedor="tesseract",
+            modelo="por+eng",
+            latencia_ms=tempo_ocr,
+            status="ok" if texto_limpo else "falha",
+            motivo_fallback=motivo_fallback,
+            extra={"tempos_ms": tempos_ms, "confianca": melhor_conf, "perfil": perfil},
+        )
+    except Exception:
+        pass
+
+    if not texto_limpo:
+        return None, melhor_palavras
+
+    return (
+        ResultadoOCR(
+            texto=texto_limpo,
+            confianca_ocr=round(melhor_conf, 2),
+            tempos_ms=tempos_ms,
+            diagnostico=diagnostico,
+        ),
+        melhor_palavras,
+    )
+
+
 def processar_imagem_completo(
     caminho_ou_nome: str,
     imagens_dir: Optional[str] = None,
     motor: Optional[str] = None,
     colaborar_ia: bool = False,
+    inspecao_alternativa: bool = True,
 ) -> Optional[ResultadoOCR]:
-    """Processa uma imagem com pré-análise óptica, seleção inteligente de candidatos e revisão fiel opcional."""
+    """Processa imagem com pré-análise óptica, seleção inteligente e fallback multi-motor blindado contra loops."""
     try:
         if imagens_dir and not os.path.isabs(caminho_ou_nome):
             caminho_completo = os.path.join(imagens_dir, caminho_ou_nome)
@@ -326,347 +842,212 @@ def processar_imagem_completo(
             logger.error("Arquivo não encontrado: %s", caminho_completo)
             return None
 
-        # Despacho para outros motores (A2 / Visão Multimodal Local) se fornecido e disponível
-        motor_key = (motor or "").strip().lower().replace(" ", "_")
-        if motor_key and motor_key != "tesseract":
-            try:
-                from .ocr_engines import MOTORES
-                motor_inst = MOTORES.get(motor_key)
-                if motor_inst and motor_inst.disponivel():
-                    pre_analise_m: Dict[str, object] = {}
-                    tempos: Dict[str, float] = {}
-                    if motor_key == "ollama_vision":
-                        from PIL import ImageOps
-                        with Image.open(caminho_completo) as im_raw:
-                            img_alvo = ImageOps.exif_transpose(im_raw).convert("RGB")
-                        try:
-                            import cv2
-                            from .preprocessamento import pre_analisar_imagem
-                            img_cv = cv2.imread(caminho_completo)
-                            if img_cv is not None:
-                                pre_analise_m = pre_analisar_imagem(img_cv)
-                        except Exception:
-                            pass
-                    else:
-                        from .preprocessamento import preprocessar_para_ocr
-                        res_prep = preprocessar_para_ocr(caminho_completo)
-                        img_alvo = res_prep["cinza_normalizada"]
-                        tempos = dict(res_prep.get("info", {}).get("tempos_ms", {}))
-                        pre_analise_m = res_prep.get("info", {}).get("pre_analise", {})
+        t_pipeline_0 = time.perf_counter()
+        nome_arquivo_base = os.path.basename(caminho_completo)
 
-                    res_m = motor_inst.reconhecer(img_alvo)
-                    tempos["ocr"] = res_m.tempo_ms
-                    tempos["total"] = round(tempos.get("total_preprocessamento", 0.0) + res_m.tempo_ms, 1)
-                    texto_m = limpar_texto_ocr(res_m.texto)
-                    diag_m: Dict[str, object] = {
-                        "pre_analise": pre_analise_m,
-                        "motor": motor_key,
-                    }
-                    if colaborar_ia and texto_m:
-                        from .verificacao import avaliar, revisar_linhas_com_ia
-                        av_m = avaliar(texto_m, palavras_confianca=res_m.palavras)
-                        texto_m, info_rev = revisar_linhas_com_ia(texto_m, av_m.get("linhas_suspeitas"))
-                        diag_m["verificacao"] = av_m
-                        diag_m["revisao_ia"] = info_rev
+        from .config import get_config_value
+        from .ocr_engines import MOTORES
+
+        tempo_max_multi_motor_s = max(1.0, float(get_config_value("ocr_multi_motor_max_s", 30.0)))
+        cadeia_fallback = _obter_cadeia_fallback_motores()
+        max_tentativas = min(MAX_TENTATIVAS_MOTOR, max(1, len(MOTORES)))
+
+        motores_visitados: Set[str] = set()
+        motores_tentados: List[str] = []
+        fallback_trace: List[Dict[str, Any]] = []
+        candidatos_motores: List[Tuple[float, ResultadoOCR, str, List[Dict[str, object]], Dict[str, Any]]] = []
+        tentativas_usadas = 0
+
+        motor_key = (motor or "tesseract").strip().lower().replace(" ", "_") or "tesseract"
+        res_primario: Optional[ResultadoOCR] = None
+        pals_primario: List[Dict[str, object]] = []
+        motivo_inicial_fb = ""
+
+        # 1. Execução do motor primário
+        motores_visitados.add(motor_key)
+        if motor_key == "tesseract":
+            tentativas_usadas += 1
+            motores_tentados.append("tesseract")
+            try:
+                res_primario, pals_primario = _executar_tesseract(caminho_completo)
+            except Exception as e_tess:
+                logger.warning("Falha no motor tesseract (%s): %s", nome_arquivo_base, e_tess)
+                res_primario = None
+                motivo_inicial_fb = f"erro_tesseract:{type(e_tess).__name__}"
+        else:
+            motor_inst = MOTORES.get(motor_key)
+            disp_ok = False
+            if motor_inst is not None:
+                try:
+                    disp_ok = bool(motor_inst.disponivel())
+                except Exception:
+                    disp_ok = False
+            if motor_inst is not None and disp_ok:
+                tentativas_usadas += 1
+                motores_tentados.append(motor_key)
+                try:
+                    res_primario, pals_primario = _executar_motor_alternativo(motor_key, motor_inst, caminho_completo)
+                except Exception as e_m:
+                    logger.warning("Motor %s falhou em %s: %s", motor_key, nome_arquivo_base, e_m)
+                    res_primario = None
+                    motivo_inicial_fb = f"erro_{motor_key}:{type(e_m).__name__}"
                     try:
                         from . import metricas
                         metricas.registrar(
                             etapa="ocr",
                             provedor=motor_key,
-                            latencia_ms=res_m.tempo_ms,
-                            status="ok" if texto_m else "vazio",
-                            extra={"confianca": res_m.confianca},
+                            status="falha",
+                            motivo_fallback=motivo_inicial_fb,
                         )
                     except Exception:
                         pass
-                    return ResultadoOCR(
-                        texto=texto_m,
-                        confianca_ocr=round(res_m.confianca, 2),
-                        tempos_ms=tempos,
-                        diagnostico=diag_m,
-                    )
-                else:
-                    logger.info("Motor %s indisponível no momento; usando fallback Tesseract.", motor_key)
-            except Exception as e_motor:
-                logger.debug("Motor %s indisponível: %s, usando Tesseract", motor_key, e_motor)
+            else:
+                motivo_inicial_fb = f"motor_indisponivel:{motor_key}"
+                fallback_trace.append({"motor": motor_key, "status": "indisponivel"})
 
-        config = '--oem 3 --psm 3 -l por+eng'
-        tempos_ms: Dict[str, float] = {}
+        precisa_fb, motivo_eval, clf_prim, sc_prim = _avaliar_qualidade_resultado(res_primario, nome_arquivo_base)
+        if not motivo_inicial_fb:
+            motivo_inicial_fb = motivo_eval
 
-        # ---- Pipeline novo (OpenCV + Pré-Análise) ----
-        img_adaptativa = None
-        img_max_rgb = None
-        img_bilateral = None
-        img_rgb_orig = None
-        try:
-            from .preprocessamento import preprocessar_para_ocr, avaliar_plausibilidade_orientacao
-            res = preprocessar_para_ocr(caminho_completo)
-            img_binaria = res.get("binaria")
-            img_cinza = res.get("cinza_normalizada")
-            img_adaptativa = res.get("adaptativa")
-            img_max_rgb = res.get("max_rgb")
-            img_bilateral = res.get("bilateral_clahe")
-            img_rgb_orig = res.get("rgb_original")
-            info_prep = res.get("info", {})
-            tempos_ms.update(info_prep.get("tempos_ms", {}))
-            tempos_ms["preprocessamento"] = info_prep.get("tempo_ms", 0.0)
-            tempos_ms["osd"] = info_prep.get("tempo_osd_ms", 0.0)
-        except Exception as e:
-            logger.debug("Pipeline novo falhou, usando antigo: %s", e)
-            from .preprocessamento import avaliar_plausibilidade_orientacao
-            img_binaria = preprocessar_imagem(caminho_completo)
-            img_cinza = None
-            info_prep = {}
-            tempos_ms["preprocessamento"] = 0.0
+        if res_primario is not None and (res_primario.texto or "").strip():
+            candidatos_motores.append((sc_prim, res_primario, motor_key, pals_primario, clf_prim))
 
-        pre_analise = info_prep.get("pre_analise", {}) if isinstance(info_prep, dict) else {}
-        perfil = pre_analise.get("perfil", "scan_limpo")
-
-        from .config import get_config_value
-        limiar_segunda = float(get_config_value("conf_limiar_segunda_tentativa", 91.0))
-        ocr_timeout_s = max(5, int(get_config_value("ocr_timeout_s", 15)))
-        tempo_max_ocr_s = max(float(ocr_timeout_s) * 2.5, float(get_config_value("ocr_max_total_s", 35.0)))
-
-        t_ocr_total_0 = time.perf_counter()
-        melhor_texto: str = ""
-        melhor_conf: float = -1.0
-        melhor_palavras: List[Dict[str, object]] = []
-        candidato_escolhido = "binaria"
-
-        def _score_candidato(
-            txt_cand: str, conf_cand: float, pals_cand: Optional[List[Dict[str, object]]] = None
-        ) -> float:
-            txt_l = limpar_texto_ocr(txt_cand)
-            if not txt_l:
-                return -1.0
-            try:
-                from .verificacao import avaliar
-                sc_v = float(avaliar(txt_l, palavras_confianca=pals_cand, registrar_metrica=False).get("score", 0.5))
-            except Exception:
-                sc_v = 0.5
-            try:
-                av_o = avaliar_plausibilidade_orientacao(txt_l, conf_cand)
-                bonus_anc = min(20.0, float(av_o.get("hits_ancora", 0)) * 3.5)
-            except Exception:
-                bonus_anc = 0.0
-            bonus_len = min(14.0, len(txt_l) / 14.0)
-            return (conf_cand * 0.60) + (sc_v * 25.0) + bonus_anc + bonus_len
-
-        # Em documentos texturizados (RG, CNH, Certidão), priorizar canais sem lavagem cv2.divide
-        ordem_candidatos = []
-        if perfil == "documento_texturizado":
-            for nome_c, im_c in (
-                ("max_rgb", img_max_rgb),
-                ("rgb_original", img_rgb_orig),
-                ("bilateral_clahe", img_bilateral),
-                ("cinza_normalizada", img_cinza),
-                ("adaptativa", img_adaptativa),
-                ("binaria", img_binaria),
-            ):
-                if im_c is not None:
-                    ordem_candidatos.append((nome_c, im_c))
-        else:
-            for nome_c, im_c in (
-                ("binaria", img_binaria),
-                ("cinza_normalizada", img_cinza),
-                ("max_rgb", img_max_rgb),
-                ("adaptativa", img_adaptativa),
-            ):
-                if im_c is not None:
-                    ordem_candidatos.append((nome_c, im_c))
-
-        melhor_score_comp = -1.0
-        pular_continuos = False
-        canais_continuos = {"max_rgb", "rgb_original", "bilateral_clahe", "cinza_normalizada", "adaptativa"}
-
-        for idx_c, (nome_cand, img_cand) in enumerate(ordem_candidatos):
-            if pular_continuos and nome_cand in canais_continuos:
-                continue
-            if idx_c > 0 and (time.perf_counter() - t_ocr_total_0) >= tempo_max_ocr_s:
-                logger.warning("Orçamento de tempo OCR atingido em %s; encerrando competição.", os.path.basename(caminho_completo))
-                break
-            txt_atual_l = limpar_texto_ocr(melhor_texto)
-            if idx_c > 0 and melhor_conf >= limiar_segunda and len(txt_atual_l) >= 60:
-                break
-            # Em documentos texturizados, encerrar após os 3 canais principais se já há boa leitura
-            if perfil == "documento_texturizado" and idx_c >= 3 and melhor_conf >= 62.0 and len(txt_atual_l) >= 80:
-                break
-            if idx_c > 0 and melhor_conf >= 78.0 and len(txt_atual_l) >= 180:
-                try:
-                    if avaliar_plausibilidade_orientacao(txt_atual_l, melhor_conf).get("orientacao_confiavel"):
-                        break
-                except Exception:
-                    pass
-            try:
-                txt_c, conf_c, pals_c = _ocr_com_dados(img_cand, config, timeout=ocr_timeout_s)
-            except RuntimeError as err_ocr:
-                logger.warning("Timeout/erro Tesseract em '%s' (%s): %s", nome_cand, os.path.basename(caminho_completo), err_ocr)
-                if nome_cand in canais_continuos:
-                    pular_continuos = True
-                continue
-            except Exception:
-                txt_c, conf_c, pals_c = "", 0.0, []
-            sc_c = _score_candidato(txt_c, conf_c, pals_c)
-            if sc_c > melhor_score_comp:
-                melhor_score_comp = sc_c
-                melhor_texto = txt_c or ""
-                melhor_conf = conf_c
-                melhor_palavras = pals_c
-                candidato_escolhido = nome_cand
-
-        tempo_ocr = round((time.perf_counter() - t_ocr_total_0) * 1000, 1)
-        tempos_ms["ocr"] = tempo_ocr
-
-        # ---- Auto-Rotação por Plausibilidade Linguística (0° / 180° / 90° / 270°) ----
-        info_autorot: Dict[str, object] = {"acionada": False, "angulo": 0}
-        # Se canais contínuos sofreram timeout na 1ª tentativa, usar binaria como referência rápida
-        img_ref_rot = (
-            img_binaria
-            if (pular_continuos and img_binaria is not None)
-            else next((im for im in (img_max_rgb, img_rgb_orig, img_cinza, img_binaria) if im is not None), None)
-        )
-        if img_ref_rot is not None:
-            t_rot0 = time.perf_counter()
-            ang_melhor, info_autorot = _descobrir_melhor_rotacao_plausivel(
-                img_ref_rot, melhor_texto, melhor_conf, timeout=min(10, ocr_timeout_s)
-            )
-            if ang_melhor in (90, 180, 270):
-                cands_rot = (
-                    [("binaria", img_binaria)]
-                    if (pular_continuos and img_binaria is not None)
-                    else ordem_candidatos[:2]
-                )
-                for nome_cand, img_cand in cands_rot:
-                    if img_cand is None:
-                        continue
-                    img_girada = img_cand.rotate(-ang_melhor, expand=True)
-                    try:
-                        txt_g, conf_g, pals_g = _ocr_com_dados(img_girada, config, timeout=ocr_timeout_s)
-                    except Exception:
-                        continue
-                    sc_g = _score_candidato(txt_g, conf_g, pals_g)
-                    if sc_g > melhor_score_comp or int(info_autorot.get("hits_ancora_novo", 0)) >= 2:
-                        melhor_score_comp = max(melhor_score_comp, sc_g)
-                        melhor_texto = txt_g or ""
-                        melhor_conf = conf_g
-                        melhor_palavras = pals_g
-                        candidato_escolhido = f"{nome_cand}_rot{ang_melhor}"
-                        if melhor_conf >= 82.0 and len(limpar_texto_ocr(melhor_texto)) >= 60:
-                            break
-            tempo_autorot = round((time.perf_counter() - t_rot0) * 1000, 1)
-            if info_autorot.get("acionada"):
-                tempos_ms["auto_rotacao"] = tempo_autorot
-
-        tempos_ms["total"] = round(
-            tempos_ms.get("preprocessamento", 0.0)
-            + tempos_ms.get("ocr", 0.0)
-            + tempos_ms.get("auto_rotacao", 0.0),
-            1,
-        )
-
-        texto_limpo = limpar_texto_ocr(melhor_texto)
-
-        # Resgate multi-PSM: fotos com tabelas, carimbos, RG/CNH ou texto esparso costumam falhar no PSM 3
-        if melhor_conf < 65.0 or len(texto_limpo) < 60:
-            cands_resgate = []
-            for nm_r, im_r in (
-                ("binaria", img_binaria),
-                ("cinza_normalizada", img_cinza),
-                ("max_rgb", img_max_rgb),
-            ):
-                if im_r is not None:
-                    cands_resgate.append((nm_r, im_r))
-                if len(cands_resgate) >= 2:
+        # 2. Fallback seguro multi-motor (se habilitado e necessário)
+        if inspecao_alternativa and precisa_fb:
+            for alt_raw in cadeia_fallback:
+                alt_key = str(alt_raw or "").strip().lower().replace(" ", "_")
+                if not alt_key or alt_key in motores_visitados:
+                    continue
+                if tentativas_usadas >= max_tentativas:
+                    fallback_trace.append({"motor": alt_key, "status": "interrompido_limite_tentativas"})
+                    break
+                if (time.perf_counter() - t_pipeline_0) >= tempo_max_multi_motor_s:
+                    fallback_trace.append({"motor": alt_key, "status": "interrompido_orcamento_tempo"})
                     break
 
-            for nm_r, im_r in cands_resgate:
-                for psm in (11, 6):
-                    if (time.perf_counter() - t_ocr_total_0) >= tempo_max_ocr_s:
-                        break
+                motores_visitados.add(alt_key)
+                if alt_key == "tesseract":
+                    alt_inst = MOTORES.get("tesseract")
+                    disp_alt = True if alt_inst is None else False
+                    if alt_inst is not None:
+                        try:
+                            disp_alt = bool(alt_inst.disponivel())
+                        except Exception:
+                            disp_alt = False
+                    if not disp_alt:
+                        fallback_trace.append({"motor": alt_key, "status": "indisponivel"})
+                        continue
+                    tentativas_usadas += 1
+                    motores_tentados.append("tesseract")
                     try:
-                        cfg_r = f"--oem 3 --psm {psm} -l por+eng"
-                        txt_r, conf_r, pals_r = _ocr_com_dados(im_r, cfg_r, timeout=min(10, ocr_timeout_s))
-                        txt_r_limpo = limpar_texto_ocr(txt_r or "")
-                        if not txt_r_limpo:
-                            continue
-                        sc_r = _score_candidato(txt_r, conf_r, pals_r)
-                        ganho_real = (
-                            len(txt_r_limpo) > max(len(texto_limpo) * 1.6, len(texto_limpo) + 80)
-                            and conf_r >= 35.0
-                        )
-                        if sc_r > melhor_score_comp or ganho_real:
-                            melhor_score_comp = max(melhor_score_comp, sc_r)
-                            texto_limpo = txt_r_limpo
-                            melhor_texto = txt_r
-                            melhor_conf = conf_r
-                            melhor_palavras = pals_r
-                            candidato_escolhido = f"{nm_r}_psm{psm}"
+                        res_alt, pals_alt = _executar_tesseract(caminho_completo, motivo_fallback=motivo_inicial_fb)
+                    except Exception as e_alt:
+                        fallback_trace.append({
+                            "motor": "tesseract",
+                            "status": "erro",
+                            "erro": str(e_alt)[:120],
+                            "motivo_gatilho": motivo_inicial_fb,
+                        })
+                        continue
+                else:
+                    alt_inst = MOTORES.get(alt_key)
+                    if alt_inst is None:
+                        continue
+                    try:
+                        disp_alt = bool(alt_inst.disponivel())
                     except Exception:
+                        disp_alt = False
+                    if not disp_alt:
+                        fallback_trace.append({"motor": alt_key, "status": "indisponivel"})
+                        continue
+                    tentativas_usadas += 1
+                    motores_tentados.append(alt_key)
+                    try:
+                        res_alt, pals_alt = _executar_motor_alternativo(
+                            alt_key, alt_inst, caminho_completo, motivo_fallback=motivo_inicial_fb
+                        )
+                    except Exception as e_alt:
+                        fallback_trace.append({
+                            "motor": alt_key,
+                            "status": "erro",
+                            "erro": str(e_alt)[:120],
+                            "motivo_gatilho": motivo_inicial_fb,
+                        })
+                        try:
+                            from . import metricas
+                            metricas.registrar(
+                                etapa="ocr",
+                                provedor=alt_key,
+                                status="falha",
+                                motivo_fallback=f"{motivo_inicial_fb} -> {type(e_alt).__name__}",
+                            )
+                        except Exception:
+                            pass
                         continue
 
-        # Fallback extremo: se ainda ficou muito curto, tentar imagem original com PSM 6
-        if len(texto_limpo) < 40:
-            try:
-                pil_original = ImageOps.exif_transpose(Image.open(caminho_completo)).convert("RGB")
-                texto_alt, conf_alt, pals_alt = _ocr_com_dados(
-                    pil_original, '--oem 3 --psm 6 -l por+eng', timeout=ocr_timeout_s
-                )
-                texto_alt_limpo = limpar_texto_ocr(texto_alt or "")
-                if len(texto_alt_limpo) > len(texto_limpo):
-                    texto_limpo = texto_alt_limpo
-                    melhor_conf = conf_alt
-                    melhor_palavras = pals_alt
-                    candidato_escolhido = "original_psm6"
-            except Exception:
-                pass
-
-        diagnostico: Dict[str, object] = {
-            "pre_analise": pre_analise,
-            "candidato_escolhido": candidato_escolhido,
-            "auto_rotacao": info_autorot,
-            "motor": "tesseract",
-        }
-
-        if texto_limpo:
-            try:
-                from .verificacao import avaliar, revisar_linhas_com_ia
-                av = avaliar(texto_limpo, palavras_confianca=melhor_palavras)
-                diagnostico["verificacao"] = {
-                    "score": av.get("score", 0.0),
-                    "integridade_status": av.get("integridade_status", "MEDIA"),
-                    "pct_palavras_baixa_conf": av.get("pct_palavras_baixa_conf", 0.0),
-                    "linhas_suspeitas_qtd": len(av.get("linhas_suspeitas", [])),
+                precisa_mais, motivo_alt, clf_alt, sc_alt = _avaliar_qualidade_resultado(res_alt, nome_arquivo_base)
+                item_trace: Dict[str, Any] = {
+                    "motor": alt_key,
+                    "status": "ok" if (res_alt and res_alt.texto) else "vazio",
+                    "motivo_gatilho": motivo_inicial_fb,
+                    "reconhecido": bool(clf_alt.get("reconhecido")),
+                    "confianca": float(res_alt.confianca_ocr) if res_alt else 0.0,
                 }
-                if colaborar_ia and av.get("linhas_suspeitas"):
-                    t_ia0 = time.perf_counter()
-                    texto_limpo, info_rev = revisar_linhas_com_ia(texto_limpo, av.get("linhas_suspeitas"))
-                    tempos_ms["revisao_ia"] = round((time.perf_counter() - t_ia0) * 1000, 1)
-                    diagnostico["revisao_ia"] = info_rev
-            except Exception:
-                pass
+                if res_alt is not None and (res_alt.texto or "").strip():
+                    candidatos_motores.append((sc_alt, res_alt, alt_key, pals_alt, clf_alt))
 
-        # Registrar em métricas se disponível
-        try:
-            from . import metricas
-            metricas.registrar(
-                etapa="ocr",
-                provedor="tesseract",
-                modelo="por+eng",
-                latencia_ms=tempo_ocr,
-                status="ok" if texto_limpo else "falha",
-                extra={"tempos_ms": tempos_ms, "confianca": melhor_conf, "perfil": perfil}
-            )
-        except Exception:
-            pass
+                if not precisa_mais:
+                    item_trace["convergiu"] = True
+                    fallback_trace.append(item_trace)
+                    break
+                fallback_trace.append(item_trace)
 
-        if not texto_limpo:
+        if not candidatos_motores:
             return None
 
+        # 3. Convergência: manter melhor resultado não-vazio por score composto
+        _, res_vencedor, motor_vencedor, pals_vencedor, clf_vencedor = max(
+            candidatos_motores,
+            key=lambda item: item[0],
+        )
+
+        texto_final = res_vencedor.texto
+        tempos_finais = dict(res_vencedor.tempos_ms or {})
+        diag_final = dict(res_vencedor.diagnostico or {})
+
+        if colaborar_ia and texto_final:
+            try:
+                from .verificacao import avaliar, revisar_linhas_com_ia
+                av_fin = avaliar(texto_final, palavras_confianca=pals_vencedor, registrar_metrica=False)
+                if av_fin.get("linhas_suspeitas"):
+                    t_ia0 = time.perf_counter()
+                    texto_final, info_rev = revisar_linhas_com_ia(texto_final, av_fin.get("linhas_suspeitas"))
+                    tempos_finais["revisao_ia"] = round((time.perf_counter() - t_ia0) * 1000, 1)
+                    diag_final["revisao_ia"] = info_rev
+            except Exception:
+                pass
+
+        diag_final["motor"] = motor_vencedor
+        diag_final["motores_tentados"] = list(motores_tentados)
+        diag_final["inspecao_alternativa_acionada"] = len(motores_tentados) > 1 or any(
+            t.get("status") in ("ok", "vazio", "erro", "interrompido_orcamento_tempo", "interrompido_limite_tentativas")
+            for t in fallback_trace
+        )
+        diag_final["classificacao"] = clf_vencedor
+        diag_final["fallback_motores"] = {
+            "acionado": bool(fallback_trace),
+            "motivo_inicial": motivo_inicial_fb,
+            "motor_escolhido": motor_vencedor,
+            "motores_tentados": list(motores_tentados),
+            "tentativas": fallback_trace,
+        }
+        tempos_finais["total_pipeline"] = round((time.perf_counter() - t_pipeline_0) * 1000, 1)
+
         return ResultadoOCR(
-            texto=texto_limpo,
-            confianca_ocr=round(melhor_conf, 2),
-            tempos_ms=tempos_ms,
-            diagnostico=diagnostico,
+            texto=texto_final,
+            confianca_ocr=res_vencedor.confianca_ocr,
+            tempos_ms=tempos_finais,
+            diagnostico=diag_final,
         )
 
     except Exception as e:
@@ -722,16 +1103,16 @@ def criar_imagem_teste() -> bool:
         if fonte is None:
             fonte = ImageFont.load_default()
 
-        texto = """DOCUMENTO DE IDENTIFICACAO OFICIAL
-Nome: Maria Oliveira Santos
-CPF: 987.654.321-00
+        texto = """DOCUMENTO FICTICIO PARA TESTE
+Nome: NOME MODELO FICTICIO
+CPF: 529.982.247-25
 RG: 12.345.678-9
 Data de Nascimento: 20/07/1985
 Orgao Emissor: SSP-MT
-Cidade: Barra do Bugres-MT
+Cidade: Cidade Modelo-MT
 
 INFORMACOES DO SISTEMA OCR:
-Este eh um documento de teste para validacao
+Este eh um documento ficticio para validacao
 do sistema de reconhecimento optico de caracteres.
 Projeto de Estagio em Ciencia da Computacao."""
 

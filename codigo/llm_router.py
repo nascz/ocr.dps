@@ -14,10 +14,11 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +42,12 @@ class RespostaLLM:
 ResultadoLLM = RespostaLLM
 
 # Cache de status de disponibilidade dos provedores (TTL de 30s)
+_STATE_LOCK = threading.Lock()
 _STATUS_CACHE: Dict[str, Dict[str, Any]] = {}
 _AUTH_BLOQUEADOS: Dict[str, float] = {}
 CACHE_TTL_SEGUNDOS = 30.0
 AUTH_BLOQUEIO_SEGUNDOS = 300.0
+MAX_TENTATIVAS_LLM = 10
 
 
 def modo_privado() -> bool:
@@ -86,9 +89,10 @@ def permitir_nuvem_para_sensiveis() -> bool:
 def _checar_ollama(ollama_url: str) -> bool:
     """Checa disponibilidade do Ollama com cache TTL de 30s."""
     now = time.time()
-    cached = _STATUS_CACHE.get("ollama")
-    if cached and (now - cached["timestamp"] < CACHE_TTL_SEGUNDOS):
-        return cached["ativo"]
+    with _STATE_LOCK:
+        cached = _STATUS_CACHE.get("ollama")
+        if cached and (now - cached["timestamp"] < CACHE_TTL_SEGUNDOS):
+            return cached["ativo"]
 
     ativo = False
     try:
@@ -99,7 +103,8 @@ def _checar_ollama(ollama_url: str) -> bool:
     except Exception:
         ativo = False
 
-    _STATUS_CACHE["ollama"] = {"ativo": ativo, "timestamp": now}
+    with _STATE_LOCK:
+        _STATUS_CACHE["ollama"] = {"ativo": ativo, "timestamp": now}
     return ativo
 
 
@@ -155,8 +160,9 @@ def definir_modelo_ollama(
         save_config(cfg)
     except Exception as e:
         logger.warning("Erro ao salvar modelo Ollama: %s", e)
-    _STATUS_CACHE.pop("ollama_modelo", None)
-    _STATUS_CACHE.pop("ollama", None)
+    with _STATE_LOCK:
+        _STATUS_CACHE.pop("ollama_modelo", None)
+        _STATUS_CACHE.pop("ollama", None)
 
 
 def iniciar_servico_ollama(esperar_s: float = 5.0) -> Tuple[bool, str]:
@@ -165,7 +171,8 @@ def iniciar_servico_ollama(esperar_s: float = 5.0) -> Tuple[bool, str]:
     import subprocess
 
     host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
-    _STATUS_CACHE.pop("ollama", None)
+    with _STATE_LOCK:
+        _STATUS_CACHE.pop("ollama", None)
     if _checar_ollama(host):
         return True, "Ollama local já está online."
 
@@ -194,9 +201,11 @@ def iniciar_servico_ollama(esperar_s: float = 5.0) -> Tuple[bool, str]:
 
     prazo = time.time() + max(1.0, float(esperar_s))
     while time.time() < prazo:
-        _STATUS_CACHE.pop("ollama", None)
+        with _STATE_LOCK:
+            _STATUS_CACHE.pop("ollama", None)
         if _checar_ollama(host):
-            _STATUS_CACHE.pop("ollama_modelo", None)
+            with _STATE_LOCK:
+                _STATUS_CACHE.pop("ollama_modelo", None)
             return True, "Ollama iniciado com sucesso."
         time.sleep(0.4)
 
@@ -238,9 +247,10 @@ class ProvedorLocalOpenAI(ProvedorLLM):
 
     def disponivel(self) -> bool:
         now = time.time()
-        cached = _STATUS_CACHE.get("local_openai")
-        if cached and (now - cached["timestamp"] < CACHE_TTL_SEGUNDOS):
-            return cached["ativo"]
+        with _STATE_LOCK:
+            cached = _STATUS_CACHE.get("local_openai")
+            if cached and (now - cached["timestamp"] < CACHE_TTL_SEGUNDOS):
+                return cached["ativo"]
 
         ativo = False
         try:
@@ -251,7 +261,8 @@ class ProvedorLocalOpenAI(ProvedorLLM):
         except Exception:
             ativo = False
 
-        _STATUS_CACHE["local_openai"] = {"ativo": ativo, "timestamp": now}
+        with _STATE_LOCK:
+            _STATUS_CACHE["local_openai"] = {"ativo": ativo, "timestamp": now}
         return ativo
 
     def chat(
@@ -263,14 +274,14 @@ class ProvedorLocalOpenAI(ProvedorLLM):
     ) -> Tuple[str, int, int, str]:
         from openai import OpenAI
         import httpx
-        http_client = httpx.Client(base_url=self.base_url, timeout=timeout)
-        client = OpenAI(api_key="local", base_url=self.base_url, http_client=http_client)
-        resp = client.chat.completions.create(
-            model=os.getenv("LOCAL_MODEL", "local-model"),
-            messages=messages,
-            temperature=temperatura,
-            max_tokens=max_tokens
-        )
+        with httpx.Client(base_url=self.base_url, timeout=timeout) as http_client:
+            client = OpenAI(api_key="local", base_url=self.base_url, http_client=http_client)
+            resp = client.chat.completions.create(
+                model=os.getenv("LOCAL_MODEL", "local-model"),
+                messages=messages,
+                temperature=temperatura,
+                max_tokens=max_tokens
+            )
         texto = (resp.choices[0].message.content or "").strip()
         tin = resp.usage.prompt_tokens if hasattr(resp, "usage") and resp.usage else sum(len(m.get("content", "").split()) for m in messages)
         tout = resp.usage.completion_tokens if hasattr(resp, "usage") and resp.usage else len(texto.split())
@@ -313,10 +324,12 @@ class ProvedorOllama(ProvedorLLM):
                 for pref in ["qwen2.5", "qwen3.5", "llama3.2", "mistral", "phi3"]:
                     for m in models:
                         if pref in m.lower():
-                            _STATUS_CACHE["ollama_modelo"] = {"nome": m, "timestamp": time.time()}
+                            with _STATE_LOCK:
+                                _STATUS_CACHE["ollama_modelo"] = {"nome": m, "timestamp": time.time()}
                             return m
                 if models:
-                    _STATUS_CACHE["ollama_modelo"] = {"nome": models[0], "timestamp": time.time()}
+                    with _STATE_LOCK:
+                        _STATUS_CACHE["ollama_modelo"] = {"nome": models[0], "timestamp": time.time()}
                     return models[0]
         except Exception:
             pass
@@ -336,7 +349,8 @@ class ProvedorOllama(ProvedorLLM):
             cfg_mod = get_config_value("ollama_model")
         except Exception:
             cfg_mod = None
-        cached_m = _STATUS_CACHE.get("ollama_modelo")
+        with _STATE_LOCK:
+            cached_m = _STATUS_CACHE.get("ollama_modelo")
         if os.getenv("OLLAMA_MODEL"):
             modelo = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
         elif cfg_mod:
@@ -389,15 +403,15 @@ class ProvedorGroq(ProvedorLLM):
         key = (os.getenv("GROQ_API_KEY") or get_api_key("groq") or "").strip()
         from openai import OpenAI
         import httpx
-        http_client = httpx.Client(timeout=timeout)
-        client = OpenAI(api_key=key, base_url="https://api.groq.com/openai/v1", http_client=http_client)
         modelo = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-        resp = client.chat.completions.create(
-            model=modelo,
-            messages=messages,
-            temperature=temperatura,
-            max_tokens=max_tokens
-        )
+        with httpx.Client(timeout=timeout) as http_client:
+            client = OpenAI(api_key=key, base_url="https://api.groq.com/openai/v1", http_client=http_client)
+            resp = client.chat.completions.create(
+                model=modelo,
+                messages=messages,
+                temperature=temperatura,
+                max_tokens=max_tokens
+            )
         texto = (resp.choices[0].message.content or "").strip()
         tin = resp.usage.prompt_tokens if hasattr(resp, "usage") and resp.usage else sum(len(m.get("content", "").split()) for m in messages)
         tout = resp.usage.completion_tokens if hasattr(resp, "usage") and resp.usage else len(texto.split())
@@ -425,20 +439,20 @@ class ProvedorGemini(ProvedorLLM):
         key = (os.getenv("GEMINI_API_KEY") or get_api_key("gemini") or "").strip()
         from openai import OpenAI
         import httpx
-        http_client = httpx.Client(timeout=timeout)
-        # Endpoint oficial OpenAI-compatível do Google Generative AI
-        client = OpenAI(
-            api_key=key,
-            base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
-            http_client=http_client
-        )
         modelo = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
-        resp = client.chat.completions.create(
-            model=modelo,
-            messages=messages,
-            temperature=temperatura,
-            max_tokens=max_tokens
-        )
+        with httpx.Client(timeout=timeout) as http_client:
+            # Endpoint oficial OpenAI-compatível do Google Generative AI
+            client = OpenAI(
+                api_key=key,
+                base_url="https://generativelanguage.googleapis.com/v1beta/openai/",
+                http_client=http_client
+            )
+            resp = client.chat.completions.create(
+                model=modelo,
+                messages=messages,
+                temperature=temperatura,
+                max_tokens=max_tokens
+            )
         texto = (resp.choices[0].message.content or "").strip()
         tin = resp.usage.prompt_tokens if hasattr(resp, "usage") and resp.usage else sum(len(m.get("content", "").split()) for m in messages)
         tout = resp.usage.completion_tokens if hasattr(resp, "usage") and resp.usage else len(texto.split())
@@ -466,19 +480,19 @@ class ProvedorOpenRouter(ProvedorLLM):
         key = (os.getenv("OPENROUTER_API_KEY") or get_api_key("openrouter") or "").strip()
         from openai import OpenAI
         import httpx
-        http_client = httpx.Client(timeout=timeout)
-        client = OpenAI(
-            api_key=key,
-            base_url="https://openrouter.ai/api/v1",
-            http_client=http_client
-        )
         modelo = os.getenv("OPENROUTER_MODEL", "google/gemini-2.0-flash-exp:free")
-        resp = client.chat.completions.create(
-            model=modelo,
-            messages=messages,
-            temperature=temperatura,
-            max_tokens=max_tokens
-        )
+        with httpx.Client(timeout=timeout) as http_client:
+            client = OpenAI(
+                api_key=key,
+                base_url="https://openrouter.ai/api/v1",
+                http_client=http_client
+            )
+            resp = client.chat.completions.create(
+                model=modelo,
+                messages=messages,
+                temperature=temperatura,
+                max_tokens=max_tokens
+            )
         texto = (resp.choices[0].message.content or "").strip()
         tin = resp.usage.prompt_tokens if hasattr(resp, "usage") and resp.usage else sum(len(m.get("content", "").split()) for m in messages)
         tout = resp.usage.completion_tokens if hasattr(resp, "usage") and resp.usage else len(texto.split())
@@ -507,15 +521,15 @@ class ProvedorDeepSeek(ProvedorLLM):
         from openai import OpenAI
         import httpx
         base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
-        http_client = httpx.Client(base_url=base_url, timeout=timeout)
-        client = OpenAI(api_key=key, base_url=base_url, http_client=http_client)
         modelo = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
-        resp = client.chat.completions.create(
-            model=modelo,
-            messages=messages,
-            temperature=temperatura,
-            max_tokens=max_tokens
-        )
+        with httpx.Client(base_url=base_url, timeout=timeout) as http_client:
+            client = OpenAI(api_key=key, base_url=base_url, http_client=http_client)
+            resp = client.chat.completions.create(
+                model=modelo,
+                messages=messages,
+                temperature=temperatura,
+                max_tokens=max_tokens
+            )
         texto = (resp.choices[0].message.content or "").strip()
         tin = resp.usage.prompt_tokens if hasattr(resp, "usage") and resp.usage else sum(len(m.get("content", "").split()) for m in messages)
         tout = resp.usage.completion_tokens if hasattr(resp, "usage") and resp.usage else len(texto.split())
@@ -543,15 +557,15 @@ class ProvedorOpenAI(ProvedorLLM):
         key = (os.getenv("OPENAI_API_KEY") or get_api_key("openai") or "").strip()
         from openai import OpenAI
         import httpx
-        http_client = httpx.Client(timeout=timeout)
-        client = OpenAI(api_key=key, http_client=http_client)
         modelo = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-        resp = client.chat.completions.create(
-            model=modelo,
-            messages=messages,
-            temperature=temperatura,
-            max_tokens=max_tokens
-        )
+        with httpx.Client(timeout=timeout) as http_client:
+            client = OpenAI(api_key=key, http_client=http_client)
+            resp = client.chat.completions.create(
+                model=modelo,
+                messages=messages,
+                temperature=temperatura,
+                max_tokens=max_tokens
+            )
         texto = (resp.choices[0].message.content or "").strip()
         tin = resp.usage.prompt_tokens if hasattr(resp, "usage") and resp.usage else sum(len(m.get("content", "").split()) for m in messages)
         tout = resp.usage.completion_tokens if hasattr(resp, "usage") and resp.usage else len(texto.split())
@@ -610,25 +624,39 @@ def completar(
     - modo_privado() == True bloqueia TERMINANTEMENTE qualquer provedor externo (externo=True).
     - fallback_de e motivo_fallback registram os provedores tentados antes que falharam.
     """
-    # 1. Normalizar formato messages
+    # 1. Normalizar formato messages (tolerante a content=None)
     if messages is not None:
         if isinstance(messages, str):
             msgs_finais = [{"role": "user", "content": messages}]
         else:
-            msgs_finais = [dict(m) for m in messages]
+            msgs_finais = [
+                {
+                    **dict(m),
+                    "content": "" if m.get("content") is None else str(m.get("content")),
+                }
+                for m in messages
+                if isinstance(m, dict)
+            ]
     elif prompt is not None:
         if isinstance(prompt, list):
-            msgs_finais = [dict(m) for m in prompt]
+            msgs_finais = [
+                {
+                    **dict(m),
+                    "content": "" if m.get("content") is None else str(m.get("content")),
+                }
+                for m in prompt
+                if isinstance(m, dict)
+            ]
         else:
             msgs_finais = [{"role": "user", "content": str(prompt)}]
     else:
         msgs_finais = []
 
     if system and not any(m.get("role") == "system" for m in msgs_finais):
-        msgs_finais.insert(0, {"role": "system", "content": system})
+        msgs_finais.insert(0, {"role": "system", "content": str(system)})
 
     # Contagem aproximada de tokens de entrada
-    tokens_in = sum(len(m.get("content", "").split()) for m in msgs_finais)
+    tokens_in = sum(len(str(m.get("content") or "").split()) for m in msgs_finais)
 
     # 2. Resolução de configurações
     from .config import get_config_value
@@ -643,14 +671,21 @@ def completar(
     permitir_nuvem = permitir_nuvem_para_sensiveis()
 
     fallback_de: List[str] = []
+    visitados: Set[str] = set()
     ultimo_motivo = ""
     t_global_0 = time.perf_counter()
 
-    # 3. Iterar sobre a cadeia configurada
+    # 3. Iterar sobre a cadeia configurada com proteção contra duplicatas/loops
     for nome_prov in cadeia_config:
-        prov = PROVEDORES_REGISTRY.get(nome_prov)
+        nome_norm = str(nome_prov or "").strip()
+        if not nome_norm or nome_norm in visitados:
+            continue
+        if len(visitados) >= MAX_TENTATIVAS_LLM:
+            break
+        prov = PROVEDORES_REGISTRY.get(nome_norm)
         if prov is None:
             continue
+        visitados.add(nome_norm)
 
         # Regra de Privacidade e Sensibilidade
         if prov.externo:
@@ -660,7 +695,8 @@ def completar(
             if sensivel and not permitir_nuvem:
                 # Dado sensível e nuvem não autorizada para sensíveis: pular
                 continue
-            ts_auth_bad = _AUTH_BLOQUEADOS.get(prov.nome)
+            with _STATE_LOCK:
+                ts_auth_bad = _AUTH_BLOQUEADOS.get(prov.nome)
             if ts_auth_bad and (time.time() - ts_auth_bad < AUTH_BLOQUEIO_SEGUNDOS):
                 ultimo_motivo = f"{prov.nome} ignorado (chave rejeitada recentemente com HTTP 401)"
                 continue
@@ -717,7 +753,8 @@ def completar(
             msg_erro = f"{type(e).__name__}: {str(e)[:150]}"
             logger.warning("Falha no provedor %s: %s", prov.nome, msg_erro)
             if prov.externo and ("401" in msg_erro or "AuthenticationError" in msg_erro):
-                _AUTH_BLOQUEADOS[prov.nome] = time.time()
+                with _STATE_LOCK:
+                    _AUTH_BLOQUEADOS[prov.nome] = time.time()
 
             fallback_de.append(prov.nome)
             ultimo_motivo = f"{prov.nome} falhou ({msg_erro})"

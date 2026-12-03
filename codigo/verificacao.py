@@ -91,7 +91,7 @@ def _token_plausivel(token: str, vocabulario: Set[str]) -> bool:
     if vocabulario and low in vocabulario:
         return True
 
-    # Detectar troca típica de OCR: dígitos misturados no meio de palavra (ex.: 1UDUGERTO, R3GISTRO)
+    # Detectar troca típica de OCR: dígitos misturados no meio de palavra (ex.: R3GISTRO, C4RTEIRA)
     if _REGEX_MISTO_ANOMALO.search(limpo) and not _REGEX_SIGLA_ALFANUM_VALIDA.match(limpo):
         return False
 

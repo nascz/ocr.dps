@@ -204,7 +204,22 @@ class StatsPanel(ctk.CTkFrame):
             "etapas": [],
             "faiss_disponivel": False,
             "privado": False,
+            "aprendizado": {
+                "total_exemplos": 0,
+                "total_termos": 0,
+                "total_classes": 0,
+                "total_rotulos": 0,
+            },
         }
+
+        try:
+            from .aprendizado_incremental import obter_estatisticas_aprendizado
+            db_ap = getattr(self.db, "db_path", None)
+            stats_ap = obter_estatisticas_aprendizado(db_path=db_ap)
+            if isinstance(stats_ap, dict):
+                dados["aprendizado"].update(stats_ap)
+        except Exception:
+            pass
 
         try:
             import faiss  # noqa: F401
@@ -432,10 +447,15 @@ class StatsPanel(ctk.CTkFrame):
             total_tokens = sum(v.get("tokens_total", 0) for v in resumo_prov.values())
             backend_rag = "FAISS 768d" if d["faiss_disponivel"] else "NumPy 768d"
             modo_txt = "Modo Privado (LGPD)" if d["privado"] else "Local-First + Fallback"
+            ap_info = d.get("aprendizado", {}) or {}
+            ap_ex = int(ap_info.get("total_exemplos", 0) or 0)
+            ap_term = int(ap_info.get("total_termos", 0) or 0)
+            ap_cls = int(ap_info.get("total_classes", 0) or 0)
+            ap_rot = int(ap_info.get("total_rotulos", 0) or 0)
 
             # Linha 1: 4 Cards KPI com faixa superior colorida
             kpi_row = ctk.CTkFrame(scroll, fg_color="transparent")
-            kpi_row.pack(fill="x", pady=(0, 10))
+            kpi_row.pack(fill="x", pady=(0, 8))
             for col in range(4):
                 kpi_row.grid_columnconfigure(col, weight=1, uniform="kpi")
 
@@ -443,7 +463,7 @@ class StatsPanel(ctk.CTkFrame):
                 ("ACERVO DOCUMENTAL", str(total_docs), f"{tamanho_mb:.2f} MB | {len(d['por_tipo'])} classes", PALETA["accent"]),
                 ("PRECISÃO OCR & KIE", f"{prec_pct:.1f}%", sub_prec, PALETA["sucesso"] if prec_pct >= 75.0 else PALETA["atencao"]),
                 ("BASE VETORIAL (RAG)", str(d["total_chunks"]), f"{backend_rag} | {d['total_textos']} textos", PALETA["accent_violet"]),
-                ("TELEMETRIA IA", str(total_execs), f"{total_tokens} tokens | {modo_txt}", PALETA["texto_destaque"]),
+                ("TELEMETRIA & IA", str(total_execs), f"{total_tokens} tokens | {modo_txt}", PALETA["texto_destaque"]),
             ]
 
             for idx, (titulo_kpi, valor_kpi, sub_kpi, cor_kpi) in enumerate(kpis):
@@ -459,6 +479,25 @@ class StatsPanel(ctk.CTkFrame):
                 ctk.CTkLabel(card, text=titulo_kpi, font=("Segoe UI", 10, "bold"), text_color=PALETA["texto_secundario"]).pack(anchor="w", padx=12, pady=(8, 2))
                 ctk.CTkLabel(card, text=valor_kpi, font=("Segoe UI", 24, "bold"), text_color=cor_kpi).pack(anchor="w", padx=12)
                 ctk.CTkLabel(card, text=sub_kpi, font=("Segoe UI", 9), text_color=PALETA["texto_terciario"]).pack(anchor="w", padx=12, pady=(2, 10))
+
+            # Faixa de Aprendizado Incremental (Local-First / LGPD)
+            aprend_bar = ctk.CTkFrame(
+                scroll,
+                fg_color=PALETA["console_bg"],
+                corner_radius=6,
+                border_width=1,
+                border_color=PALETA["borda_aero"],
+            )
+            aprend_bar.pack(fill="x", padx=4, pady=(0, 10))
+            ctk.CTkLabel(
+                aprend_bar,
+                text=(
+                    f"Aprendizado Incremental (LGPD): {ap_ex} exemplo(s) anonimizado(s) | "
+                    f"{ap_term} termo(s) aprendido(s) | {ap_cls} classe(s) | {ap_rot} rótulo(s) KIE"
+                ),
+                font=("Consolas", 10, "bold"),
+                text_color=PALETA["accent"],
+            ).pack(anchor="w", padx=12, pady=7)
 
             # Linha 2: Gráficos principais (Distribuição por Classe | Latência & Saúde por Provedor)
             row2 = ctk.CTkFrame(scroll, fg_color="transparent")

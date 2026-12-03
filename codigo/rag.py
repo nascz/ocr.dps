@@ -452,7 +452,7 @@ def _buscar_lexical_e_arquivo(
             elif _termo_presente(t, cat_norm):
                 pontos += peso * 0.65
             elif fuzz is not None and t in termos_fuzzy and len(c_norm) >= 5:
-                # Tolerância a erros de OCR (ex.: 'ludgero' vs '1udugerto')
+                # Tolerância a erros de OCR (ex.: 'registro' vs 'r3gistro')
                 sim = fuzz.partial_ratio(t, c_norm)
                 if sim >= 76.0:
                     pontos += peso * ((sim / 100.0) * 0.85)

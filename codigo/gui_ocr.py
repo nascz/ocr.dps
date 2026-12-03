@@ -983,7 +983,11 @@ class OCRguiModerna:
         frame.pack(fill="both", expand=True, padx=12, pady=12)
 
         try:
-            rv = ResultsViewer(frame, self.resultados_dir)
+            rv = ResultsViewer(
+                frame,
+                self.resultados_dir,
+                on_aprendizado_atualizado=self._on_documento_processado,
+            )
             rv.pack(fill="both", expand=True)
             self.results_viewer = rv
         except Exception as e:

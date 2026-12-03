@@ -136,8 +136,8 @@ def test_guardiao_fidelidade_rejeita_alteracao_de_numeros_ou_reescrita():
 
     # Qualquer alteração em dígitos de CPF/data deve ser bloqueada
     assert verificacao._linha_fiel_ao_original(
-        "CPF: 050.393.461-58",
-        "CPF: 050.393.461-99",
+        "CPF: 529.982.247-25",
+        "CPF: 529.982.247-99",
     ) is False
 
     # Reescrita/invenção longa deve ser bloqueada
@@ -201,7 +201,7 @@ def test_auto_rotacao_180_documento_curto_onde_osd_falha(tmp_path):
 def test_verificacao_detecta_corrupcao_alfanumerica_e_revisao_contextual(monkeypatch):
     texto_corrompido = (
         "CARTEIRA NACIONAL DE HABILITACAO\n"
-        "1UDUGERTO VAUdA C4RTEIRA"
+        "R3GISTRO VAUdA C4RTEIRA"
     )
     av = verificacao.avaliar(texto_corrompido, registrar_metrica=False)
     assert av["precisa_revisao"] is True
@@ -215,18 +215,18 @@ def test_verificacao_detecta_corrupcao_alfanumerica_e_revisao_contextual(monkeyp
     fake_resp = MagicMock()
     fake_resp.status = "ok"
     fake_resp.provedor = "ollama"
-    fake_resp.texto = json.dumps({"2": "LUDGERO VALIDA CARTEIRA"})
+    fake_resp.texto = json.dumps({"2": "REGISTRO VALIDA CARTEIRA"})
 
     # Testar tambem bloqueio quando o Guardiao detecta alteracao de digitos
     fake_resp_bad = MagicMock()
     fake_resp_bad.status = "ok"
     fake_resp_bad.provedor = "ollama"
-    fake_resp_bad.texto = json.dumps({"2": "9UDUGERTO VALIDA CARTEIRA"})
+    fake_resp_bad.texto = json.dumps({"2": "9EGISTRO VALIDA CARTEIRA"})
 
     monkeypatch.setattr("codigo.llm_router.completar", lambda *a, **kw: fake_resp_bad)
     txt_prot, info_prot = verificacao.revisar_linhas_com_ia(texto_corrompido, av["linhas_suspeitas"])
     assert info_prot["rejeitadas_guardiao"] >= 1
-    assert "1UDUGERTO" in txt_prot
+    assert "R3GISTRO" in txt_prot
 
 
 def test_pdf_escaneado_aciona_fallback_ocr(tmp_path, monkeypatch):

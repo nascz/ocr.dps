@@ -13,6 +13,7 @@ import base64
 import io
 import logging
 import os
+import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -284,6 +285,7 @@ class MotorOllamaVision(MotorOCR):
     """Motor de OCR multimodal local via Ollama (/api/chat com imagens)."""
 
     nome = "ollama_vision"
+    CACHE_MODELO_TTL_S = 30.0
     MODELOS_VISAO = (
         "qwen3.5",
         "qwen3-vl",
@@ -298,6 +300,15 @@ class MotorOllamaVision(MotorOCR):
         "bakllava",
     )
 
+    def __init__(self) -> None:
+        self._cache_lock = threading.Lock()
+        self._modelo_cache: Dict[str, Any] = {
+            "modelo": None,
+            "host": "",
+            "cfg": "",
+            "ts": 0.0,
+        }
+
     def _obter_host(self) -> str:
         host = None
         try:
@@ -309,7 +320,7 @@ class MotorOllamaVision(MotorOCR):
             host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
         return str(host).strip().rstrip("/")
 
-    def _detectar_modelo_visao(self) -> Optional[str]:
+    def _obter_modelo_cfg(self) -> str:
         modelo_cfg: Optional[str] = None
         try:
             from .config import get_config_value
@@ -318,53 +329,111 @@ class MotorOllamaVision(MotorOCR):
             modelo_cfg = None
         if not modelo_cfg:
             modelo_cfg = os.getenv("OLLAMA_VISION_MODEL")
+        return str(modelo_cfg or "").strip()
 
+    def _obter_timeout_visao(self) -> float:
+        try:
+            from .config import get_config_value
+            return max(3.0, float(get_config_value("ollama_vision_timeout_s", 35.0)))
+        except Exception:
+            return 35.0
+
+    def _invalidar_cache(self) -> None:
+        with self._cache_lock:
+            self._modelo_cache = {"modelo": None, "host": "", "cfg": "", "ts": 0.0}
+
+    def _detectar_modelo_visao(self, usar_cache: bool = False) -> Optional[str]:
+        modelo_cfg = self._obter_modelo_cfg()
         host = self._obter_host()
+        agora = time.monotonic()
+
+        if usar_cache:
+            with self._cache_lock:
+                c = self._modelo_cache
+                if (
+                    c.get("modelo")
+                    and c.get("host") == host
+                    and c.get("cfg") == modelo_cfg
+                    and (agora - float(c.get("ts") or 0.0)) < self.CACHE_MODELO_TTL_S
+                ):
+                    return str(c["modelo"])
+
         try:
             import httpx
             resp = httpx.get(f"{host}/api/tags", timeout=2.0)
             if resp.status_code != 200:
+                self._invalidar_cache()
                 return None
             dados = resp.json() if hasattr(resp, "json") else {}
             modelos = [str(m.get("name") or "") for m in dados.get("models", []) if isinstance(m, dict)]
         except Exception as e:
             logger.debug("Ollama Vision indisponível ao consultar /api/tags: %s", e)
+            self._invalidar_cache()
             return None
 
-        if modelo_cfg and str(modelo_cfg).strip():
-            alvo = str(modelo_cfg).strip()
-            return alvo
+        modelo_detectado: Optional[str] = None
+        if modelo_cfg:
+            modelo_detectado = modelo_cfg
+        else:
+            for nome_modelo in modelos:
+                low = nome_modelo.lower()
+                if any(low.startswith(pref) for pref in self.MODELOS_VISAO):
+                    modelo_detectado = nome_modelo
+                    break
 
-        for nome_modelo in modelos:
-            low = nome_modelo.lower()
-            if any(low.startswith(pref) for pref in self.MODELOS_VISAO):
-                return nome_modelo
-        return None
+        with self._cache_lock:
+            self._modelo_cache = {
+                "modelo": modelo_detectado,
+                "host": host,
+                "cfg": modelo_cfg,
+                "ts": time.monotonic(),
+            }
+        return modelo_detectado
 
     def disponivel(self) -> bool:
-        return bool(self._detectar_modelo_visao())
+        try:
+            return bool(self._detectar_modelo_visao(usar_cache=False))
+        except Exception:
+            return False
 
     def reconhecer(self, img: Image.Image) -> ResultadoMotor:
-        modelo = self._detectar_modelo_visao()
+        modelo = self._detectar_modelo_visao(usar_cache=True)
         if not modelo:
             raise RuntimeError(
                 "Nenhum modelo de visao instalado no Ollama. Rode: ollama pull qwen2.5vl:3b"
             )
 
         t0 = time.perf_counter()
-        img_rgb = img.convert("RGB")
-        w, h = img_rgb.size
-        lado_max = max(w, h, 1)
-        if lado_max > 1600:
-            escala = 1600.0 / float(lado_max)
-            img_rgb = img_rgb.resize(
-                (max(1, int(w * escala)), max(1, int(h * escala))),
-                Image.Resampling.LANCZOS,
-            )
-
+        img_rgb = None
+        img_resized = None
         buf = io.BytesIO()
-        img_rgb.save(buf, format="JPEG", quality=90)
-        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        try:
+            img_rgb = img.convert("RGB")
+            w, h = img_rgb.size
+            lado_max = max(w, h, 1)
+            img_envio = img_rgb
+            if lado_max > 1600:
+                escala = 1600.0 / float(lado_max)
+                img_resized = img_rgb.resize(
+                    (max(1, int(w * escala)), max(1, int(h * escala))),
+                    Image.Resampling.LANCZOS,
+                )
+                img_envio = img_resized
+
+            img_envio.save(buf, format="JPEG", quality=90)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        finally:
+            buf.close()
+            if img_resized is not None:
+                try:
+                    img_resized.close()
+                except Exception:
+                    pass
+            if img_rgb is not None and img_rgb is not img:
+                try:
+                    img_rgb.close()
+                except Exception:
+                    pass
 
         payload: Dict[str, Any] = {
             "model": modelo,
@@ -389,9 +458,14 @@ class MotorOllamaVision(MotorOCR):
 
         import httpx
         host = self._obter_host()
-        resp = httpx.post(f"{host}/api/chat", json=payload, timeout=90.0)
-        resp.raise_for_status()
-        data = resp.json() if hasattr(resp, "json") else {}
+        timeout_visao = self._obter_timeout_visao()
+        try:
+            resp = httpx.post(f"{host}/api/chat", json=payload, timeout=timeout_visao)
+            resp.raise_for_status()
+            data = resp.json() if hasattr(resp, "json") else {}
+        except Exception:
+            self._invalidar_cache()
+            raise
         texto = str((data.get("message") or {}).get("content") or "").strip()
 
         confianca = 92.0 if texto else 0.0

@@ -9,8 +9,8 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-from tkinter import messagebox
-from typing import Any, Dict, List, Optional
+from tkinter import filedialog, messagebox
+from typing import Any, Callable, Dict, List, Optional
 
 import customtkinter as ctk
 
@@ -21,11 +21,12 @@ except Exception:
 
 
 class ResultsViewer(ctk.CTkFrame):
-    def __init__(self, parent, resultados_dir, **kwargs):
+    def __init__(self, parent, resultados_dir, on_aprendizado_atualizado: Optional[Callable[[], None]] = None, **kwargs):
         kwargs.setdefault("fg_color", PALETA["fundo_claro"])
         kwargs.setdefault("corner_radius", 6)
         super().__init__(parent, **kwargs)
         self.resultados_dir = resultados_dir
+        self.on_aprendizado_atualizado = on_aprendizado_atualizado
         self._itens_catalogo: List[Dict[str, Any]] = []
         self._itens_visiveis: List[Dict[str, Any]] = []
         self._item_atual: Optional[Dict[str, Any]] = None
@@ -223,7 +224,7 @@ class ResultsViewer(ctk.CTkFrame):
         self.ficha_box.tag_config("valor", foreground=PALETA["texto_principal"])
 
         btns_right = ctk.CTkFrame(right, fg_color="transparent")
-        btns_right.pack(fill="x", padx=6, pady=(2, 6))
+        btns_right.pack(fill="x", padx=6, pady=(2, 3))
 
         self.btn_kie_ia = ctk.CTkButton(
             btns_right,
@@ -235,7 +236,19 @@ class ResultsViewer(ctk.CTkFrame):
             corner_radius=5,
             height=28,
         )
-        self.btn_kie_ia.pack(side="left", padx=(0, 4), fill="x", expand=True)
+        self.btn_kie_ia.pack(side="left", padx=(0, 3), fill="x", expand=True)
+
+        self.btn_ensinar_ia = ctk.CTkButton(
+            btns_right,
+            text="Corrigir / Ensinar IA",
+            command=self._abrir_modal_ensinar_ia,
+            fg_color=PALETA["botao_cyan"],
+            hover_color=PALETA["botao_cyan_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            height=28,
+        )
+        self.btn_ensinar_ia.pack(side="left", padx=3, fill="x", expand=True)
 
         ctk.CTkButton(
             btns_right,
@@ -248,7 +261,38 @@ class ResultsViewer(ctk.CTkFrame):
             border_color=PALETA["borda_aero"],
             corner_radius=5,
             height=28,
-        ).pack(side="right", padx=(4, 0), fill="x", expand=True)
+        ).pack(side="right", padx=(3, 0), fill="x", expand=True)
+
+        btns_aprend = ctk.CTkFrame(right, fg_color="transparent")
+        btns_aprend.pack(fill="x", padx=6, pady=(0, 6))
+
+        ctk.CTkButton(
+            btns_aprend,
+            text="Exportar Aprendizado (JSON)",
+            command=self._exportar_base_aprendizado,
+            font=("Segoe UI", 9, "bold"),
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            height=24,
+        ).pack(side="left", padx=(0, 3), fill="x", expand=True)
+
+        ctk.CTkButton(
+            btns_aprend,
+            text="Importar Aprendizado (JSON)",
+            command=self._importar_base_aprendizado,
+            font=("Segoe UI", 9, "bold"),
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            height=24,
+        ).pack(side="right", padx=(3, 0), fill="x", expand=True)
 
         self._dirty = True
         self.refresh(force=True)
@@ -407,29 +451,39 @@ class ResultsViewer(ctk.CTkFrame):
             return None
 
         try:
-            from .document_classifier import classificar_documento, obter_macro_categoria
+            from .document_classifier import classificar_documento_detalhado, obter_macro_categoria
             from .duplicidade import verificar_duplicidade
             from .kie import extrair_campos
         except ImportError:
-            from document_classifier import classificar_documento, obter_macro_categoria
+            from document_classifier import classificar_documento_detalhado, obter_macro_categoria
             from duplicidade import verificar_duplicidade
             from kie import extrair_campos
 
+        db_path = self._get_db_path()
         tipo_doc = item.get("tipo")
-        if not tipo_doc or tipo_doc in ("outros", "desconhecido"):
-            tipo_doc, _ = classificar_documento(texto, nome_arquivo=item.get("nome_arquivo", ""), usar_ia_local=False)
+        if not tipo_doc or tipo_doc in ("outros", "desconhecido", "documento não reconhecido"):
+            det = classificar_documento_detalhado(
+                texto,
+                nome_arquivo=item.get("nome_arquivo", ""),
+                usar_ia_local=False,
+                modo_seletivo=True,
+                db_path=db_path,
+            )
+            tipo_doc = det["tipo"]
         macro = obter_macro_categoria(tipo_doc)
 
         res_kie = extrair_campos(
             texto=texto,
             tipo=tipo_doc,
             doc_id=item.get("doc_id"),
+            db_path=db_path,
             usar_llm=usar_llm,
         )
         res_dup = verificar_duplicidade(
             texto=texto,
             nome_arquivo_atual=item.get("nome_arquivo", ""),
             doc_id_atual=item.get("doc_id"),
+            db_path=db_path,
         )
         return {
             "item": item,
@@ -602,19 +656,354 @@ class ResultsViewer(ctk.CTkFrame):
 
             def _apply():
                 try:
+                    if not self.winfo_exists():
+                        return
                     if erro:
                         self._limpar_ficha(f"Falha ao refinar com IA: {erro[:120]}")
                     else:
                         self._renderizar_ficha_dados(dados)
+                except tk.TclError:
+                    pass
                 finally:
-                    self.btn_kie_ia.configure(state="normal", text="Refinar com IA")
+                    try:
+                        if self.winfo_exists():
+                            self.btn_kie_ia.configure(state="normal", text="Refinar com IA")
+                    except Exception:
+                        pass
 
             try:
-                self.after(0, _apply)
-            except Exception:
+                if self.winfo_exists():
+                    self.after(0, _apply)
+            except (tk.TclError, Exception):
                 pass
 
         threading.Thread(target=_worker, daemon=True).start()
+
+    def _notificar_aprendizado(self):
+        if callable(self.on_aprendizado_atualizado):
+            try:
+                self.on_aprendizado_atualizado()
+            except Exception:
+                pass
+
+    def _abrir_modal_ensinar_ia(self):
+        """Abre modal para validar positivamente ou corrigir classe e campos KIE (aprendizado incremental)."""
+        if not self._item_atual:
+            messagebox.showinfo("Aviso", "Selecione um documento na lista primeiro.")
+            return
+
+        item_alvo = dict(self._item_atual)
+        texto = self._ler_texto_item(item_alvo)
+        if not texto.strip():
+            messagebox.showwarning("Aviso", "Documento sem texto extraído para ensino.")
+            return
+
+        try:
+            from .document_classifier import CATALOGO_TIPOS, obter_macro_categoria
+            from .aprendizado_incremental import (
+                registrar_correcao_classe,
+                registrar_correcao_kie,
+                registrar_validacao_positiva,
+            )
+            from . import db_metricas
+        except ImportError:
+            from document_classifier import CATALOGO_TIPOS, obter_macro_categoria
+            from aprendizado_incremental import (
+                registrar_correcao_classe,
+                registrar_correcao_kie,
+                registrar_validacao_positiva,
+            )
+            import db_metricas
+
+        ficha_atual = self._ultima_ficha_dict or {}
+        classe_atual = str(ficha_atual.get("classe_detectada") or item_alvo.get("tipo") or "documento não reconhecido").strip().lower()
+        kie_atual = ficha_atual.get("kie", {}) if isinstance(ficha_atual, dict) else {}
+        campos_atual = kie_atual.get("campos", {}) if isinstance(kie_atual, dict) else {}
+
+        opcoes_classes = sorted(list(CATALOGO_TIPOS.keys()))
+        if "documento não reconhecido" not in opcoes_classes:
+            opcoes_classes.append("documento não reconhecido")
+        if classe_atual not in opcoes_classes:
+            opcoes_classes.insert(0, classe_atual)
+
+        win = ctk.CTkToplevel(self)
+        win.title("Corrigir / Ensinar IA (Local & Anonimizado - LGPD)")
+        win.geometry("560x540")
+        win.configure(fg_color=PALETA["fundo_escuro"])
+        try:
+            win.transient(self.winfo_toplevel())
+            win.grab_set()
+        except Exception:
+            pass
+
+        ctk.CTkLabel(
+            win,
+            text=f"Documento: {item_alvo.get('nome_arquivo', '-')}",
+            font=("Segoe UI", 12, "bold"),
+            text_color=PALETA["accent"],
+        ).pack(anchor="w", padx=16, pady=(14, 2))
+
+        ctk.CTkLabel(
+            win,
+            text="LGPD: apenas padrões estruturais anonimizados são salvos na base de aprendizado.",
+            font=("Segoe UI", 9),
+            text_color=PALETA["texto_terciario"],
+        ).pack(anchor="w", padx=16, pady=(0, 10))
+
+        form = ctk.CTkScrollableFrame(
+            win,
+            fg_color=PALETA["card_bg"],
+            corner_radius=6,
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+        )
+        form.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+
+        ctk.CTkLabel(form, text="Classe Documental:", font=("Segoe UI", 10, "bold"), text_color=PALETA["texto_secundario"]).pack(anchor="w", padx=12, pady=(10, 2))
+        classe_var = ctk.StringVar(value=classe_atual)
+        ctk.CTkOptionMenu(
+            form,
+            values=opcoes_classes,
+            variable=classe_var,
+            fg_color=PALETA["botao_secundario"],
+            button_color=PALETA["borda_aero"],
+            button_hover_color=PALETA["botao_primario"],
+            dropdown_fg_color=PALETA["fundo_escuro"],
+            dropdown_text_color=PALETA["texto_principal"],
+        ).pack(fill="x", padx=12, pady=(0, 10))
+
+        campos_editaveis = [
+            ("aluno_nome", "Nome / Titular"),
+            ("cpf", "CPF"),
+            ("data_nascimento", "Data de Nascimento"),
+            ("data_emissao", "Data de Emissão"),
+            ("instituicao", "Órgão / Instituição"),
+            ("curso", "Curso"),
+            ("periodo_letivo", "Período Letivo"),
+        ]
+        entries: Dict[str, ctk.CTkEntry] = {}
+        valores_iniciais: Dict[str, str] = {}
+
+        for chave, rotulo in campos_editaveis:
+            ctk.CTkLabel(form, text=f"{rotulo}:", font=("Segoe UI", 9, "bold"), text_color=PALETA["texto_secundario"]).pack(anchor="w", padx=12, pady=(4, 1))
+            val_orig = (campos_atual.get(chave) or {}).get("valor") if isinstance(campos_atual.get(chave), dict) else ""
+            val_str = "" if val_orig is None else str(val_orig)
+            valores_iniciais[chave] = val_str
+            ent = ctk.CTkEntry(
+                form,
+                fg_color=PALETA["console_bg"],
+                text_color=PALETA["texto_principal"],
+                border_color=PALETA["borda_aero"],
+            )
+            if val_str:
+                ent.insert(0, val_str)
+            ent.pack(fill="x", padx=12, pady=(0, 6))
+            entries[chave] = ent
+
+        ctk.CTkLabel(
+            form,
+            text="Rótulo Alternativo do Nome no Texto (opcional, ex: Discente):",
+            font=("Segoe UI", 9, "bold"),
+            text_color=PALETA["texto_secundario"],
+        ).pack(anchor="w", padx=12, pady=(4, 1))
+        ent_rotulo_nome = ctk.CTkEntry(
+            form,
+            placeholder_text="Ex.: Discente, Registrado(a), Portador",
+            fg_color=PALETA["console_bg"],
+            text_color=PALETA["texto_principal"],
+            border_color=PALETA["borda_aero"],
+        )
+        ent_rotulo_nome.pack(fill="x", padx=12, pady=(0, 12))
+
+        def _aplicar_aprendizado(somente_confirmar: bool = False):
+            nova_classe = (classe_var.get() or classe_atual).strip().lower()
+            novos_campos: Dict[str, Any] = {"tipo_documento": nova_classe}
+            alterou_campos = False
+            for k, ent_w in entries.items():
+                v_novo = ent_w.get().strip()
+                novos_campos[k] = v_novo or None
+                if v_novo != valores_iniciais[k]:
+                    alterou_campos = True
+
+            rot_obs = {}
+            rot_nome_txt = ent_rotulo_nome.get().strip()
+            if rot_nome_txt:
+                rot_obs["aluno_nome"] = rot_nome_txt
+                alterou_campos = True
+
+            db_path = self._get_db_path()
+            doc_id = item_alvo.get("doc_id")
+
+            try:
+                if doc_id is not None and os.path.exists(db_path):
+                    conn = sqlite3.connect(db_path, timeout=10.0)
+                    try:
+                        with conn:
+                            conn.execute(
+                                """
+                                UPDATE documentos
+                                SET tipo = ?, categoria_padrao = ?, tipo_confianca = 1.0,
+                                    atualizada_em = CURRENT_TIMESTAMP
+                                WHERE id = ?
+                                """,
+                                (nova_classe, obter_macro_categoria(nova_classe), int(doc_id)),
+                            )
+                    finally:
+                        conn.close()
+
+                if not somente_confirmar and (alterou_campos or nova_classe != classe_atual) and doc_id is not None:
+                    try:
+                        from .kie import _avaliar_resultado
+                    except ImportError:
+                        from kie import _avaliar_resultado
+                    res_cor = _avaliar_resultado(
+                        dados_brutos=novos_campos,
+                        texto_ocr=texto,
+                        provedor="correcao_usuario",
+                        modelo="humano",
+                        latencia_ms=0.0,
+                        tipo=nova_classe,
+                    )
+                    db_metricas.salvar_extracao_kie(
+                        doc_id=int(doc_id),
+                        json_dados=json.dumps(res_cor.to_dict(), ensure_ascii=False),
+                        score=res_cor.score_confiabilidade,
+                        precisa_revisao=False,
+                        provedor="correcao_usuario",
+                        modelo="humano",
+                        latencia_ms=0.0,
+                        db_path=db_path,
+                    )
+
+                if somente_confirmar or (nova_classe == classe_atual and not alterou_campos):
+                    registrar_validacao_positiva(
+                        doc_id=doc_id,
+                        texto=texto,
+                        tipo=nova_classe,
+                        campos_corrigidos=novos_campos,
+                        db_path=db_path,
+                    )
+                else:
+                    if nova_classe != classe_atual:
+                        registrar_correcao_classe(
+                            doc_id=doc_id,
+                            texto=texto,
+                            classe_anterior=classe_atual,
+                            classe_corrigida=nova_classe,
+                            db_path=db_path,
+                        )
+                    if alterou_campos:
+                        registrar_correcao_kie(
+                            doc_id=doc_id,
+                            texto=texto,
+                            tipo=nova_classe,
+                            campos_corrigidos=novos_campos,
+                            rotulos_observados=rot_obs or None,
+                            db_path=db_path,
+                        )
+
+                if self._item_atual is not None:
+                    self._item_atual["tipo"] = nova_classe
+                self.refresh(force=True)
+                self._renderizar_ficha(dict(item_alvo, tipo=nova_classe), usar_llm=False)
+                self._notificar_aprendizado()
+                win.destroy()
+                messagebox.showinfo(
+                    "IA Atualizada",
+                    f"Aprendizado incremental registrado com privacidade (LGPD) para a classe '{nova_classe}'.",
+                )
+            except Exception as e:
+                messagebox.showerror("Erro", f"Falha ao registrar aprendizado: {e}")
+
+        foot = ctk.CTkFrame(win, fg_color="transparent")
+        foot.pack(fill="x", padx=16, pady=(0, 14))
+
+        ctk.CTkButton(
+            foot,
+            text="Salvar Correção & Ensinar",
+            command=lambda: _aplicar_aprendizado(somente_confirmar=False),
+            fg_color=PALETA["botao_primario"],
+            hover_color=PALETA["botao_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            height=32,
+        ).pack(side="left", padx=(0, 6), fill="x", expand=True)
+
+        ctk.CTkButton(
+            foot,
+            text="Confirmar (Correto)",
+            command=lambda: _aplicar_aprendizado(somente_confirmar=True),
+            fg_color=PALETA["botao_cyan"],
+            hover_color=PALETA["botao_cyan_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            height=32,
+        ).pack(side="left", padx=4, fill="x", expand=True)
+
+        ctk.CTkButton(
+            foot,
+            text="Cancelar",
+            command=win.destroy,
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            height=32,
+            width=95,
+        ).pack(side="right")
+
+    def _exportar_base_aprendizado(self):
+        try:
+            try:
+                from .aprendizado_incremental import exportar_contribuicoes_anonimizadas
+            except ImportError:
+                from aprendizado_incremental import exportar_contribuicoes_anonimizadas
+            caminho = filedialog.asksaveasfilename(
+                title="Exportar Base de Aprendizado Anonimizada",
+                defaultextension=".json",
+                filetypes=[("JSON Anonimizado", "*.json")],
+                initialdir=self.resultados_dir,
+                initialfile="aprendizado_incremental_anonimizado.json",
+            )
+            if not caminho:
+                return
+            res = exportar_contribuicoes_anonimizadas(caminho, db_path=self._get_db_path())
+            messagebox.showinfo(
+                "Aprendizado Exportado",
+                f"Exportação anonimizada (LGPD) concluída!\n"
+                f"- Exemplos: {res['total_exemplos']}\n"
+                f"- Termos: {res['total_termos']}\n"
+                f"- Arquivo: {res['caminho']}",
+            )
+        except Exception as e:
+            messagebox.showerror("Erro", f"Falha ao exportar aprendizado: {e}")
+
+    def _importar_base_aprendizado(self):
+        try:
+            try:
+                from .aprendizado_incremental import importar_contribuicoes
+            except ImportError:
+                from aprendizado_incremental import importar_contribuicoes
+            caminho = filedialog.askopenfilename(
+                title="Importar Base de Aprendizado Anonimizada",
+                filetypes=[("JSON Anonimizado", "*.json")],
+                initialdir=self.resultados_dir,
+            )
+            if not caminho:
+                return
+            res = importar_contribuicoes(caminho, db_path=self._get_db_path())
+            self._notificar_aprendizado()
+            messagebox.showinfo(
+                "Aprendizado Importado",
+                f"Base de aprendizado atualizada com validação LGPD:\n"
+                f"- Exemplos importados: {res['exemplos_importados']}\n"
+                f"- Termos importados: {res['termos_importados']}\n"
+                f"- Itens rejeitados: {res['rejeitados']}",
+            )
+        except Exception as e:
+            messagebox.showerror("Erro", f"Falha ao importar aprendizado: {e}")
 
     def _exportar_ficha_json(self):
         if not self._ultima_ficha_dict:

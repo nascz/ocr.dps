@@ -13,7 +13,14 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
 from .database import Database
-from .document_classifier import classificar_documento, obter_icone_tipo, obter_macro_categoria
+from .document_classifier import (
+    TIPOS_PRIORITARIOS,
+    TIPOS_SECUNDARIOS_CADASTRADOS,
+    classificar_documento,
+    classificar_documento_detalhado,
+    obter_icone_tipo,
+    obter_macro_categoria,
+)
 from .metricas import registrar as registrar_metrica
 
 
@@ -92,18 +99,35 @@ class GerenciadorDocumentos:
         if precisao == 0.0 and confianca_ocr > 0.0:
             precisao = confianca_ocr
 
-        # 2. Se tipo não informado, classificar automaticamente
+        # 2. Se tipo não informado, classificar automaticamente com seletividade
+        escopo_doc = "nao_reconhecido"
+        reconhecido_doc = False
         if not tipo_documento or tipo_documento.strip().lower() in ("genérico", "generico"):
-            tipo_detectado, confianca = classificar_documento(
+            det = classificar_documento_detalhado(
                 texto=str(texto_conteudo),
                 nome_arquivo=nome_arquivo,
-                usar_ia_local=False
+                usar_ia_local=False,
+                modo_seletivo=True,
+                db_path=self.db.db_path,
             )
-            tipo_documento = tipo_detectado
-            tipo_confianca = float(confianca)
+            tipo_documento = det["tipo"]
+            tipo_confianca = float(det["confianca"])
+            confianca = tipo_confianca
+            escopo_doc = det["escopo"]
+            reconhecido_doc = bool(det["reconhecido"])
         else:
             tipo_confianca = 1.0
             confianca = 1.0
+            tipo_norm_low = tipo_documento.strip().lower()
+            if tipo_norm_low in TIPOS_PRIORITARIOS:
+                escopo_doc = "prioritario"
+                reconhecido_doc = True
+            elif tipo_norm_low in TIPOS_SECUNDARIOS_CADASTRADOS:
+                escopo_doc = "secundario"
+                reconhecido_doc = True
+            elif tipo_norm_low not in ("documento não reconhecido", "outros", "desconhecido"):
+                escopo_doc = "secundario"
+                reconhecido_doc = True
 
         # 3. Macro-categoria padronizada
         if not categoria_padrao:
@@ -156,7 +180,9 @@ class GerenciadorDocumentos:
                     extra={
                         "tipo": tipo_documento,
                         "tipo_confianca": tipo_confianca,
-                        "categoria_padrao": categoria_padrao
+                        "categoria_padrao": categoria_padrao,
+                        "escopo": escopo_doc,
+                        "reconhecido": reconhecido_doc,
                     }
                 )
             except Exception:
@@ -208,42 +234,63 @@ class GerenciadorDocumentos:
     def reclassificar_todos(self, usar_ia_local: bool = False) -> Dict[str, int]:
         """Reclassifica todos os documentos salvos no banco usando os textos extraídos."""
         import sqlite3
-        conn = sqlite3.connect(self.db.db_path)
+        conn = sqlite3.connect(self.db.db_path, timeout=10.0)
         conn.row_factory = sqlite3.Row
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT d.id, d.nome_arquivo, d.tipo, t.texto
-            FROM documentos d
-            LEFT JOIN textos_extraidos t ON d.id = t.documento_id
-        """)
-        rows = cur.fetchall()
+        try:
+            cur = conn.cursor()
+            cur.execute("""
+                SELECT d.id, d.nome_arquivo, d.tipo, t.texto
+                FROM documentos d
+                LEFT JOIN textos_extraidos t ON d.id = t.documento_id
+            """)
+            rows = cur.fetchall()
 
-        alterados = 0
-        total = len(rows)
-        for r in rows:
-            texto = r["texto"] or ""
-            nome = r["nome_arquivo"] or ""
-            if not texto.strip() and not nome.strip():
-                continue
-            novo_tipo, nova_conf = classificar_documento(
-                texto=texto,
-                nome_arquivo=nome,
-                usar_ia_local=usar_ia_local,
-            )
-            nova_macro = obter_macro_categoria(novo_tipo)
-            if novo_tipo != (r["tipo"] or ""):
-                alterados += 1
-            cur.execute(
-                """
-                UPDATE documentos
-                SET tipo = ?, categoria_padrao = ?, tipo_confianca = ?
-                WHERE id = ?
-                """,
-                (novo_tipo, nova_macro, float(nova_conf), r["id"]),
-            )
-        conn.commit()
-        conn.close()
-        return {"total": total, "alterados": alterados}
+            alterados = 0
+            total = len(rows)
+            for r in rows:
+                texto = r["texto"] or ""
+                nome = r["nome_arquivo"] or ""
+                if not texto.strip() and not nome.strip():
+                    continue
+                det = classificar_documento_detalhado(
+                    texto=texto,
+                    nome_arquivo=nome,
+                    usar_ia_local=usar_ia_local,
+                    modo_seletivo=True,
+                    db_path=self.db.db_path,
+                )
+                novo_tipo = det["tipo"]
+                nova_conf = float(det["confianca"])
+                nova_macro = det.get("macro_categoria") or obter_macro_categoria(novo_tipo)
+                if novo_tipo != (r["tipo"] or ""):
+                    alterados += 1
+                cur.execute(
+                    """
+                    UPDATE documentos
+                    SET tipo = ?, categoria_padrao = ?, tipo_confianca = ?
+                    WHERE id = ?
+                    """,
+                    (novo_tipo, nova_macro, nova_conf, r["id"]),
+                )
+                try:
+                    registrar_metrica(
+                        etapa="reclassificacao",
+                        provedor="heuristica",
+                        doc_id=int(r["id"]),
+                        status="ok",
+                        extra={
+                            "tipo": novo_tipo,
+                            "tipo_confianca": nova_conf,
+                            "escopo": det.get("escopo", "nao_reconhecido"),
+                            "reconhecido": bool(det.get("reconhecido")),
+                        },
+                    )
+                except Exception:
+                    pass
+            conn.commit()
+            return {"total": total, "alterados": alterados}
+        finally:
+            conn.close()
 
 
 def exportar_para_csv(gerenciador: 'GerenciadorDocumentos', dest_dir: Optional[str] = None) -> Optional[str]:

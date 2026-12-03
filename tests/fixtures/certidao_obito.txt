@@ -1,0 +1,18 @@
+DOCUMENTO FICTÍCIO PARA TESTE
+
+REPÚBLICA FEDERATIVA DO BRASIL
+REGISTRO CIVIL DAS PESSOAS NATURAIS
+CARTÓRIO FICTÍCIO DO 1º OFÍCIO DE REGISTRO CIVIL
+
+CERTIDÃO DE ÓBITO
+
+Matrícula: 333333 01 55 2024 4 00003 003 0000003-30
+Nome do Falecido: Vicente Alves Exemplo Fictício
+CPF: 529.982.247-25
+Data de Nascimento: 03/02/1945
+Data do Falecimento: 19 de julho de 2024 (19/07/2024)
+Local do Falecimento: Hospital Municipal Fictício — Cidade Modelo / MT
+Causa da Morte: Causa clínica fictícia para teste automatizado
+Filiação: Joaquim Alves Exemplo e Rosa Maria Exemplo (fictícios)
+Livro: C-005 | Folha: 088 | Termo: 000303
+Data de Emissão: 20/07/2024

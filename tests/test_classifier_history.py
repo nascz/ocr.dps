@@ -46,7 +46,7 @@ def test_classificacao_documentos_civis_sem_falso_diploma():
 
 def test_classificador_fuzzy_verso_rg_e_resgate_180():
     # 1. Verso de RG (sem título 'Carteira de Identidade')
-    verso_rg = "NOME: ROSANGELA PEREIRA\nFILIACAO: DOMINGOS PEREIRA\nNATURALIDADE: BARRA DO BUGRES\nDATA DE NASCIMENTO: 10/05/1980"
+    verso_rg = "NOME: MARIA MODELO FICTICIA\nFILIACAO: JOSE MODELO TESTE\nNATURALIDADE: CIDADE MODELO\nDATA DE NASCIMENTO: 10/05/1980"
     tipo_v, conf_v = classificar_documento(texto=verso_rg, usar_ia_local=False)
     assert tipo_v == "rg / identidade"
     assert conf_v >= 0.6

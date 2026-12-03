@@ -1,0 +1,22 @@
+DOCUMENTO FICTÍCIO PARA TESTE
+
+REPÚBLICA FEDERATIVA DO BRASIL
+REGISTRO CIVIL DAS PESSOAS NATURAIS
+CARTÓRIO FICTÍCIO DO 1º OFÍCIO DE REGISTRO CIVIL
+
+CERTIDÃO DE NASCIMENTO
+
+Matrícula: 111111 01 55 2010 1 00001 001 0000001-10
+Nome do Registrado: Sofia Helena Modelo Fictícia
+CPF: 357.924.681-09
+Data de Nascimento: 12 de março de 2010 (12/03/2010)
+Hora do Nascimento: 09:40
+Local de Nascimento: Hospital Fictício Esperança — Cidade Modelo / MT
+Sexo: Feminino
+Filiação:
+  Genitor: Marcos Aurélio Modelo Teste
+  Genitora: Patrícia Lúcia Modelo Fictícia
+Avós Paternos: Antônio Modelo e Tereza Modelo (fictícios)
+Avós Maternos: Roberto Exemplo e Clara Exemplo (fictícios)
+Livro: A-001 | Folha: 015 | Termo: 000101
+Data de Emissão: 18/03/2010

@@ -6,6 +6,7 @@ corrige rotação e inclinação e binariza.
 """
 from __future__ import annotations
 
+import logging
 import os
 import time
 from typing import Any, Dict, Optional, Tuple
@@ -13,6 +14,8 @@ from typing import Any, Dict, Optional, Tuple
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------- constantes
 # Ajustar conforme necessário para fotos reais de celular.
@@ -46,15 +49,102 @@ def _para_pil(img: np.ndarray) -> Image.Image:
 
 
 def _ordenar_pontos(pts: np.ndarray) -> np.ndarray:
-    """Ordena 4 pontos como: topo-esq, topo-dir, base-dir, base-esq."""
-    pts = pts.reshape(4, 2).astype("float32")
-    soma = pts.sum(axis=1)
-    dif = np.diff(pts, axis=1).ravel()
-    return np.array(
-        [pts[np.argmin(soma)], pts[np.argmin(dif)],
-         pts[np.argmax(soma)], pts[np.argmax(dif)]],
-        dtype="float32",
+    """Ordena 4 pontos em sentido horário na imagem como [tl, tr, br, bl].
+
+    Usa ordenação angular horária ao redor do centroide (cx, cy) via ``np.arctan2``
+    seguida de rotação cíclica para iniciar no vértice topo-esquerdo (menor x+y,
+    desempate por y, depois x), garantindo 4 vértices distintos sem auto-interseção
+    mesmo perto de 45 graus ou em trapézios assimétricos.
+    """
+    arr = np.asarray(pts, dtype="float32").reshape(4, 2)
+    cx, cy = arr.mean(axis=0)
+    angulos = np.arctan2(arr[:, 1] - cy, arr[:, 0] - cx)
+    ordenados = arr[np.argsort(angulos, kind="mergesort")]
+    idx_tl = min(
+        range(4),
+        key=lambda i: (
+            float(ordenados[i, 0] + ordenados[i, 1]),
+            float(ordenados[i, 1]),
+            float(ordenados[i, 0]),
+        ),
     )
+    return np.roll(ordenados, -idx_tl, axis=0).astype("float32")
+
+
+def _validar_quadrilatero(
+    quad: Any,
+    img_shape: Optional[Tuple[int, ...]] = None,
+    min_aresta_px: float = 40.0,
+) -> Tuple[bool, str]:
+    """Valida se o quadrilátero forma um recorte de perspectiva geometricamente seguro."""
+    try:
+        arr = np.asarray(quad, dtype="float64")
+    except Exception:
+        return False, "quad_invalido"
+
+    if arr.size != 8:
+        return False, "quantidade_vertices_invalida"
+    arr = arr.reshape(4, 2)
+    if not np.all(np.isfinite(arr)):
+        return False, "vertices_nao_finitos"
+
+    # 1. Vértices distintos e aresta mínima
+    edges = [arr[(i + 1) % 4] - arr[i] for i in range(4)]
+    edge_lens = [float(np.linalg.norm(e)) for e in edges]
+    if min(edge_lens) < float(min_aresta_px):
+        return False, f"aresta_curta:{min(edge_lens):.1f}<{min_aresta_px:.1f}"
+    for i in range(4):
+        for j in range(i + 1, 4):
+            if float(np.linalg.norm(arr[j] - arr[i])) < float(min_aresta_px):
+                return False, "vertices_coincidentes"
+
+    # 2. Convexidade estrita (sem auto-interseção/bowtie) e área positiva (Shoelace)
+    crosses = [
+        float(edges[i][0] * edges[(i + 1) % 4][1] - edges[i][1] * edges[(i + 1) % 4][0])
+        for i in range(4)
+    ]
+    if not (all(c > 1e-6 for c in crosses) or all(c < -1e-6 for c in crosses)):
+        return False, "quadrilatero_nao_convexo_ou_autointersectante"
+
+    x = arr[:, 0]
+    y = arr[:, 1]
+    area_shoelace = 0.5 * abs(
+        sum(float(x[i] * y[(i + 1) % 4] - x[(i + 1) % 4] * y[i]) for i in range(4))
+    )
+    if area_shoelace <= 1.0:
+        return False, "area_nula"
+
+    # 3. Todos os 4 ângulos internos dentro de [40.0, 140.0] graus
+    for i in range(4):
+        u = arr[(i - 1) % 4] - arr[i]
+        v = arr[(i + 1) % 4] - arr[i]
+        denom = float(np.linalg.norm(u) * np.linalg.norm(v))
+        if denom <= 1e-9:
+            return False, "vertice_degenerado"
+        cos_ang = float(np.clip(np.dot(u, v) / denom, -1.0, 1.0))
+        ang_deg = float(np.degrees(np.arccos(cos_ang)))
+        if ang_deg < 40.0 or ang_deg > 140.0:
+            return False, f"angulo_extremo:{ang_deg:.1f}"
+
+    # 4. Razão entre arestas opostas <= 2.2
+    w_top, h_right, w_bot, h_left = edge_lens
+    razao_w = max(w_top, w_bot) / max(min(w_top, w_bot), 1e-6)
+    razao_h = max(h_left, h_right) / max(min(h_left, h_right), 1e-6)
+    if razao_w > 2.2 or razao_h > 2.2:
+        return False, f"arestas_opostas_desproporcionais:{razao_w:.2f}/{razao_h:.2f}"
+
+    # 5. Dimensões alvo equilibradas (evitar esticamento por foreshortening)
+    largura = max(w_top, w_bot)
+    altura = max(h_left, h_right)
+    aspecto = largura / max(altura, 1e-6)
+    if aspecto < 0.28 or aspecto > 3.5:
+        return False, f"razao_aspecto_extrema:{aspecto:.2f}"
+    if img_shape is not None and len(img_shape) >= 2:
+        max_img = float(max(int(img_shape[0]), int(img_shape[1]), 1))
+        if max(largura, altura) > 2.5 * max_img:
+            return False, f"dimensao_alvo_excessiva:{max(largura, altura):.1f}>{2.5 * max_img:.1f}"
+
+    return True, "ok"
 
 
 # ------------------------------------------------- 0) pré-análise da imagem
@@ -103,12 +193,16 @@ def pre_analisar_imagem(bgr: np.ndarray) -> Dict[str, Any]:
 
 def realcar_nitidez_suave(cinza: np.ndarray) -> np.ndarray:
     """Aplica unsharp mask controlado para recuperar bordas de letras sem criar halo."""
+    if cinza is None or cinza.size == 0:
+        return cinza
     blur = cv2.GaussianBlur(cinza, (0, 0), sigmaX=1.2)
     return cv2.addWeighted(cinza, 1.45, blur, -0.45, 0)
 
 
 def binarizar_adaptativo_suave(cinza: np.ndarray) -> np.ndarray:
     """CLAHE + limiarização adaptativa Gaussiana ideal para RG, CNH e fundos com marca d'água."""
+    if cinza is None or cinza.size == 0:
+        return cinza
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     eq = clahe.apply(cinza)
     suave = cv2.bilateralFilter(eq, 5, 35, 35)
@@ -126,6 +220,8 @@ def extrair_canal_maximo(bgr: np.ndarray) -> np.ndarray:
 
 def suavizar_bilateral_clahe(cinza: np.ndarray) -> np.ndarray:
     """Suaviza microtextura preservando bordas das letras com CLAHE moderado."""
+    if cinza is None or cinza.size == 0:
+        return cinza
     suave = cv2.bilateralFilter(cinza, 7, 45, 45)
     clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8))
     return clahe.apply(suave)
@@ -133,7 +229,7 @@ def suavizar_bilateral_clahe(cinza: np.ndarray) -> np.ndarray:
 
 # ------------------------------------------------- 1) detectar a folha (cantos)
 def _quadrilatero(binaria: np.ndarray, area_total: int) -> Optional[np.ndarray]:
-    """Procura o maior quadrilátero convexo útil na imagem binária."""
+    """Procura o maior quadrilátero convexo geometricamente válido na imagem binária."""
     contornos, _ = cv2.findContours(
         binaria, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
     )
@@ -145,7 +241,13 @@ def _quadrilatero(binaria: np.ndarray, area_total: int) -> Optional[np.ndarray]:
             continue
         aprox = cv2.approxPolyDP(c, 0.02 * cv2.arcLength(c, True), True)
         if len(aprox) == 4 and cv2.isContourConvex(aprox):
-            return _ordenar_pontos(aprox)
+            quad = _ordenar_pontos(aprox)
+            valido, motivo = _validar_quadrilatero(
+                quad, img_shape=binaria.shape, min_aresta_px=20.0
+            )
+            if valido:
+                return quad
+            logger.debug("Quadrilátero rejeitado na detecção (%s)", motivo)
     return None
 
 
@@ -156,10 +258,17 @@ def detectar_documento(bgr: np.ndarray) -> Optional[np.ndarray]:
       A. Detecção de bordas (Canny + dilatação).
       B. Folha clara sobre fundo escuro (Otsu + fechamento morfológico).
     """
+    if bgr is None or not hasattr(bgr, "shape") or bgr.size == 0 or len(bgr.shape) < 2:
+        return None
     h, w = bgr.shape[:2]
+    if h < 20 or w < 20:
+        return None
     escala = ALTURA_DETECCAO / float(h)
+    larg_det = int(round(w * escala))
+    if larg_det < 20 or ALTURA_DETECCAO < 20:
+        return None
     peq = cv2.resize(
-        bgr, (int(w * escala), ALTURA_DETECCAO), interpolation=cv2.INTER_AREA
+        bgr, (larg_det, ALTURA_DETECCAO), interpolation=cv2.INTER_AREA
     )
     cinza = cv2.GaussianBlur(
         cv2.cvtColor(peq, cv2.COLOR_BGR2GRAY), (5, 5), 0
@@ -193,7 +302,15 @@ def detectar_documento(bgr: np.ndarray) -> Optional[np.ndarray]:
 # ------------------------------------------------------ 2) corrigir perspectiva
 def corrigir_perspectiva(bgr: np.ndarray, quad: np.ndarray) -> np.ndarray:
     """Aplica transformação de perspectiva para 'escanear' o documento."""
-    tl, tr, br, bl = quad
+    valido, motivo = _validar_quadrilatero(
+        quad, img_shape=bgr.shape, min_aresta_px=40.0
+    )
+    if not valido:
+        logger.debug("Perspectiva rejeitada (%s); mantendo imagem original", motivo)
+        return bgr
+
+    quad_f = np.asarray(quad, dtype="float32").reshape(4, 2)
+    tl, tr, br, bl = quad_f
     largura = int(max(np.linalg.norm(br - bl), np.linalg.norm(tr - tl)))
     altura = int(max(np.linalg.norm(tr - br), np.linalg.norm(tl - bl)))
     if largura < 200 or altura < 200:  # recorte suspeito: ignora
@@ -202,7 +319,7 @@ def corrigir_perspectiva(bgr: np.ndarray, quad: np.ndarray) -> np.ndarray:
         [[0, 0], [largura - 1, 0], [largura - 1, altura - 1], [0, altura - 1]],
         dtype="float32",
     )
-    m = cv2.getPerspectiveTransform(quad.astype("float32"), destino)
+    m = cv2.getPerspectiveTransform(quad_f, destino)
     return cv2.warpPerspective(bgr, m, (largura, altura), flags=cv2.INTER_CUBIC)
 
 
@@ -213,14 +330,21 @@ def escalar_para_ocr(
     max_lado: int = LADO_LONGO_MAXIMO,
 ) -> np.ndarray:
     """Ajusta resolução da imagem para OCR (~2200-2600px em fotos gigantes ou ~3000px A4)."""
-    atual = max(img.shape[:2])
+    if img is None or not hasattr(img, "shape") or img.size == 0 or len(img.shape) < 2:
+        return img
+    h, w = img.shape[:2]
+    if min(h, w) < 1:
+        return img
+    atual = max(h, w)
     if max_lado and atual > max_lado:
         f = max_lado / float(atual)
-        return cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
+        dsize = (max(1, int(round(w * f))), max(1, int(round(h * f))))
+        return cv2.resize(img, dsize, interpolation=cv2.INTER_AREA)
     if atual >= lado_longo * 0.8:
         return img
     f = lado_longo / float(atual)
-    return cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
+    dsize = (max(1, int(round(w * f))), max(1, int(round(h * f))))
+    return cv2.resize(img, dsize, interpolation=cv2.INTER_CUBIC)
 
 
 # ------------------------------------------------ 4) normalizar iluminação
@@ -230,7 +354,13 @@ def normalizar_iluminacao(cinza: np.ndarray) -> np.ndarray:
     Isso remove sombras e gradientes de iluminação desiguais,
     deixando o texto com contraste uniforme sobre fundo branco.
     """
-    peq = cv2.resize(cinza, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
+    if cinza is None:
+        return cinza
+    if not hasattr(cinza, "shape") or cinza.size == 0 or len(cinza.shape) < 2 or min(cinza.shape[:2]) < 4:
+        return cinza.copy()
+    h, w = cinza.shape[:2]
+    dsize = (max(1, int(round(w * 0.25))), max(1, int(round(h * 0.25))))
+    peq = cv2.resize(cinza, dsize, interpolation=cv2.INTER_AREA)
     # kernel ímpar, maior que o traço das letras
     k = max(15, (min(peq.shape) // 10) | 1)
     fundo = cv2.morphologyEx(
@@ -241,7 +371,7 @@ def normalizar_iluminacao(cinza: np.ndarray) -> np.ndarray:
     fundo = cv2.medianBlur(fundo, 5)
     fundo = cv2.resize(
         fundo,
-        (cinza.shape[1], cinza.shape[0]),
+        (w, h),
         interpolation=cv2.INTER_LINEAR,
     )
     return cv2.divide(cinza, fundo, scale=255)
@@ -331,13 +461,18 @@ def corrigir_rotacao_osd(
     min_confianca: float = MIN_CONFIANCA_OSD,
 ) -> Tuple[np.ndarray, int]:
     """Usa o OSD do Tesseract para detectar rotação de 90/180/270° apenas quando confiável."""
+    if cinza is None or not hasattr(cinza, "shape") or cinza.size == 0 or len(cinza.shape) < 2:
+        return cinza, 0
+    h, w = cinza.shape[:2]
+    if min(h, w) < 2:
+        return cinza, 0
     try:
         import pytesseract
-        h, w = cinza.shape[:2]
         max_dim = max(h, w)
         if max_dim > 1800:
             escala = 1800.0 / max_dim
-            amostra = cv2.resize(cinza, (int(w * escala), int(h * escala)), interpolation=cv2.INTER_AREA)
+            dsize = (max(1, int(round(w * escala))), max(1, int(round(h * escala))))
+            amostra = cv2.resize(cinza, dsize, interpolation=cv2.INTER_AREA)
         else:
             amostra = cinza
 
@@ -356,6 +491,8 @@ def corrigir_rotacao_osd(
 # ------------------------------------------------------------ 6) deskew fino
 def binarizar(cinza: np.ndarray) -> np.ndarray:
     """Binariza a imagem em cinza usando limiar de Otsu."""
+    if cinza is None or cinza.size == 0:
+        return cinza
     suave = cv2.GaussianBlur(cinza, (3, 3), 0)
     return cv2.threshold(
         suave, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
@@ -373,11 +510,17 @@ def estimar_inclinacao(
     por linha (linhas de texto alinhadas geram picos nítidos).
     Independente de versão do OpenCV.
     """
+    if binaria is None or not hasattr(binaria, "shape") or binaria.size == 0 or len(binaria.shape) < 2:
+        return 0.0
+    if min(binaria.shape[:2]) < 2:
+        return 0.0
     invertida = 255 - binaria
-    f = 800.0 / max(invertida.shape)
+    h0, w0 = invertida.shape[:2]
+    f = 800.0 / max(h0, w0)
     if f < 1:
+        dsize = (max(1, int(round(w0 * f))), max(1, int(round(h0 * f))))
         invertida = cv2.resize(
-            invertida, None, fx=f, fy=f, interpolation=cv2.INTER_AREA
+            invertida, dsize, interpolation=cv2.INTER_AREA
         )
     h, w = invertida.shape
     melhor: float = 0.0
@@ -459,12 +602,33 @@ def preprocessar_para_ocr(
     # 2. Detectar documento e corrigir perspectiva
     t_passo = time.perf_counter()
     quad = detectar_documento(bgr) if usar_perspectiva else None
-    info["documento_detectado"] = quad is not None
+    perspectiva_aplicada = False
+    motivo_rejeicao: Optional[str] = None
     if quad is not None:
-        marcada = bgr.copy()
-        cv2.polylines(marcada, [quad.astype(int)], True, (0, 255, 0), 8)
-        etapas["02_documento_detectado"] = marcada
-        bgr = corrigir_perspectiva(bgr, quad)
+        valido, motivo = _validar_quadrilatero(
+            quad, img_shape=bgr.shape, min_aresta_px=40.0
+        )
+        if not valido:
+            motivo_rejeicao = motivo
+        else:
+            quad_f = np.asarray(quad, dtype="float32").reshape(4, 2)
+            tl, tr, br, bl = quad_f
+            larg = int(max(np.linalg.norm(br - bl), np.linalg.norm(tr - tl)))
+            alt = int(max(np.linalg.norm(tr - br), np.linalg.norm(tl - bl)))
+            if larg < 200 or alt < 200:
+                motivo_rejeicao = "dimensoes_abaixo_200px"
+            else:
+                marcada = bgr.copy()
+                cv2.polylines(marcada, [quad_f.astype(int)], True, (0, 255, 0), 8)
+                etapas["02_documento_detectado"] = marcada
+                bgr = corrigir_perspectiva(bgr, quad_f)
+                perspectiva_aplicada = True
+    elif usar_perspectiva:
+        motivo_rejeicao = "nenhum_quadrilatero_valido"
+
+    info["documento_detectado"] = perspectiva_aplicada
+    if not perspectiva_aplicada and motivo_rejeicao:
+        info["perspectiva_rejeitada_motivo"] = motivo_rejeicao
     etapas["03_perspectiva"] = bgr
     tempos_etapas["perspectiva"] = round((time.perf_counter() - t_passo) * 1000, 1)
 

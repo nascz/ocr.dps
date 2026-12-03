@@ -1,0 +1,15 @@
+DOCUMENTO FICTÍCIO PARA TESTE
+
+REPÚBLICA FEDERATIVA DO BRASIL
+MINISTÉRIO DA FAZENDA
+SECRETARIA DA RECEITA FEDERAL DO BRASIL
+COMPROVANTE DE INSCRIÇÃO E DE SITUAÇÃO CADASTRAL NO CPF
+
+Número de Inscrição no CPF: 111.444.777-35
+Nome Civil: Ana Clara Modelo Fictícia
+Data de Nascimento: 14/06/1995
+Situação Cadastral: REGULAR
+Data da Inscrição: 10/03/2013
+Digito Verificador: 35
+Comprovante emitido em: 15/08/2025 às 10:30:00
+Código de Controle do Comprovante: FICT-CPF-0001-TESTE
