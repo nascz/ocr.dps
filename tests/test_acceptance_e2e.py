@@ -251,8 +251,7 @@ def test_e2e_entrada_fora_de_escopo_aciona_inspecao_alternativa_sem_loop(ambient
 # ---------------------------------------------------------------------------
 
 def test_auditoria_privacidade_sem_dados_reais_ou_caminhos_locais():
-    user_dir_token = "Users" + r"[/\\]" + "Marcus"
-    padrao_caminho = re.compile(r"C:[/\\]" + user_dir_token, re.IGNORECASE)
+    padrao_caminho = re.compile(r"C:[/\\]Users[/\\][A-Za-z0-9_.\-]+", re.IGNORECASE)
     pii_tokens = [
         "050" + ".393.461",
         "987" + ".654.321-00",
@@ -267,16 +266,21 @@ def test_auditoria_privacidade_sem_dados_reais_ou_caminhos_locais():
     violacoes: list[str] = []
 
     alvos = [
-        * (ROOT / "codigo").glob("*.py"),
-        * (ROOT / "tests" / "fixtures").glob("*.txt"),
-        * (ROOT / "docs" / "apresentacao_estagio3").glob("*.md"),
-        * (ROOT / "tests").glob("*.py"),
+        *(ROOT / "codigo").glob("*.py"),
+        *(ROOT / "tests" / "fixtures").glob("*.txt"),
+        *(ROOT / "tests").glob("*.py"),
     ]
+    docs_apresentacao = ROOT / "docs" / "apresentacao_estagio3"
+    if docs_apresentacao.exists():
+        alvos.extend(docs_apresentacao.glob("*.md"))
 
     for arq in alvos:
         conteudo = arq.read_text(encoding="utf-8", errors="replace")
         for num_linha, linha in enumerate(conteudo.splitlines(), start=1):
             if padrao_caminho.search(linha):
+                # Ignora a própria definição do regex neste arquivo de teste
+                if arq.name == "test_acceptance_e2e.py" and "re.compile" in linha:
+                    continue
                 violacoes.append(f"{arq.relative_to(ROOT)}:{num_linha} caminho local exposto")
             if padrao_pii.search(linha):
                 # Permite apenas asserções negativas explícitas de regressão em testes
@@ -288,11 +292,13 @@ def test_auditoria_privacidade_sem_dados_reais_ou_caminhos_locais():
 
 
 # ---------------------------------------------------------------------------
-# 4. Critérios de Aceite da Apresentação e Guia de Estudo (R4)
+# 4. Critérios de Aceite da Apresentação e Guia de Estudo (R4 - local/opcional)
 # ---------------------------------------------------------------------------
 
 def test_guia_estudo_e_apresentacao_atendem_requisitos_r4():
     docs_dir = ROOT / "docs" / "apresentacao_estagio3"
+    if not docs_dir.exists():
+        pytest.skip("Diretório local de apresentação não versionado no repositório público.")
     guia = (docs_dir / "GUIA_ESTUDO_DEFESA_ESTAGIO_III.md").read_text(encoding="utf-8")
     roteiro = (docs_dir / "APRESENTACAO_ESTAGIO_III.md").read_text(encoding="utf-8")
 
@@ -300,11 +306,10 @@ def test_guia_estudo_e_apresentacao_atendem_requisitos_r4():
     qas = re.findall(r"^\*\*P\d+\.", guia, flags=re.MULTILINE)
     assert len(qas) >= 15, f"Esperava >= 15 Q&As no guia, encontrou {len(qas)}"
 
-    # Perguntas para o orientador + plano de estudo estruturado + esclarecimento web/desktop
-    assert "Luciano Zamperetti Wolski" in guia
+    # Plano de estudo estruturado + esclarecimento web/desktop + sem caminhos pessoais
     assert "Bloco 1" in guia and "Bloco 4" in guia
     assert "CustomTkinter" in guia and ("não há Flask" in guia or "Não existe servidor web" in guia)
-    assert ("file:///c:/Users/" + "Marcus") not in roteiro
+    assert not re.search(r"file:///c:/Users/[A-Za-z0-9_.\-]+", roteiro, re.IGNORECASE)
 
     # Termos técnicos obrigatórios explicados
     for termo in ("PSM", "CLAHE", "Otsu", "OSD", "Homografia", "Strategy", "IDF", "Fuzzy", "FAISS", "768d", "Ancoragem", "Módulo-11", "CEP", "LGPD"):
@@ -312,11 +317,17 @@ def test_guia_estudo_e_apresentacao_atendem_requisitos_r4():
 
 
 def test_arquivos_pptx_revisados_validos_em_ooxml():
+    import importlib.util
     import posixpath
-    import subprocess
 
     docs_dir = ROOT / "docs" / "apresentacao_estagio3"
-    candidatos = sorted(docs_dir.glob("*.revisado.pptx")) or sorted(docs_dir.glob("*.pptx"))
+    if not docs_dir.exists():
+        pytest.skip("Diretório local de apresentação não versionado no repositório público.")
+    candidatos = sorted(
+        p for p in docs_dir.glob("*.revisado.pptx") if not p.name.startswith("~$")
+    ) or sorted(
+        p for p in docs_dir.glob("*.pptx") if not p.name.startswith("~$")
+    )
     assert len(candidatos) >= 2
 
     ns_p = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -338,7 +349,7 @@ def test_arquivos_pptx_revisados_validos_em_ooxml():
                     ET.fromstring(raw)  # garante XML bem formado
                     if nome_xml.endswith(".xml"):
                         txt = raw.decode("utf-8", errors="replace")
-                        assert not re.search(r"C:[/\\]Users[/\\]Marcus", txt, re.IGNORECASE)
+                        assert not re.search(r"C:[/\\]Users[/\\][A-Za-z0-9_.\-]+", txt, re.IGNORECASE)
 
             pres_root = ET.fromstring(zf.read("ppt/presentation.xml"))
             rels_root = ET.fromstring(zf.read("ppt/_rels/presentation.xml.rels"))
@@ -368,26 +379,7 @@ def test_arquivos_pptx_revisados_validos_em_ooxml():
                     )
                     assert resolved in nomes_set, f"Relacionamento quebrado em {pptx_path.name} ({rel_file}): {tgt} -> {resolved}"
 
-    pptx_venv_py = (
-        Path.home()
-        / ".gemini"
-        / "antigravity"
-        / "brain"
-        / "b880bba2-bdd9-4d47-8ec7-93451edc12c9"
-        / "scratch"
-        / "pptx_venv"
-        / "Scripts"
-        / "python.exe"
-    )
-    if pptx_venv_py.exists():
-        script = (
-            "import sys; from pptx import Presentation; "
-            "[Presentation(p) for p in sys.argv[1:]]"
-        )
-        proc = subprocess.run(
-            [str(pptx_venv_py), "-c", script, *(str(c) for c in candidatos)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        assert proc.returncode == 0, f"python-pptx falhou ao abrir .pptx: {proc.stderr}"
+    if importlib.util.find_spec("pptx") is not None:
+        from pptx import Presentation
+        for c in candidatos:
+            Presentation(str(c))

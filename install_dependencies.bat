@@ -1,207 +1,158 @@
 @echo off
-REM ============================================================================
-REM Script para instalar todas as dependências do OCR_Documentos
-REM ============================================================================
-REM Este script:
-REM 1. Instala Python packages (pip install -r requirements.txt)
-REM 2. Baixa e instala Tesseract OCR (v5.x)
-REM 3. Valida a instalação
-REM ============================================================================
-
-cls
-color 0A
-title Instalador de Dependencias - OCR_Documentos
+chcp 65001 >nul
+cd /d "%~dp0"
+title Instalador Automatico de Dependencias - OCR_Documentos
 
 echo.
 echo ============================================================================
-echo  INSTALADOR - OCR_Documentos v1.0
+echo   PREPARACAO E INSTALACAO DE DEPENDENCIAS - OCR_Documentos
 echo ============================================================================
 echo.
 
-REM Verifica se Python está instalado
+REM ----------------------------------------------------------------------------
+REM MODO 1: Pacote Portatil Compilado (OCR_Documentos.exe presente - sem Python)
+REM ----------------------------------------------------------------------------
+if exist "OCR_Documentos.exe" (
+    echo [MODO PORTATIL DETECTADO] O Python ja vem embutido em OCR_Documentos.exe!
+    echo Nao e necessario instalar Python neste computador.
+    echo.
+
+    REM Verifica Microsoft Visual C++ Runtime (necessario em Windows recem-formatado)
+    if not exist "%SystemRoot%\System32\vcruntime140.dll" (
+        echo [AVISO] Biblioteca basica do Windows ^(VC++ Redistributable x64^) ausente.
+        echo Baixando e instalando automaticamente da Microsoft...
+        winget --version >nul 2>&1
+        if %ERRORLEVEL% EQU 0 (
+            winget install -e --id Microsoft.VCRedist.2015+.x64 --accept-package-agreements --accept-source-agreements
+        ) else (
+            powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vc_redist.x64.exe' -OutFile '%TEMP%\vc_redist.x64.exe'"
+            if exist "%TEMP%\vc_redist.x64.exe" (
+                "%TEMP%\vc_redist.x64.exe" /install /quiet /norestart
+                del /f /q "%TEMP%\vc_redist.x64.exe" >nul 2>&1
+            )
+        )
+    ) else (
+        echo [OK] Microsoft Visual C++ Runtime detectado no Windows.
+    )
+
+    if exist "tesseract\tesseract.exe" (
+        echo [OK] Motor Tesseract OCR portatil ja embutido na pasta .\tesseract
+    ) else (
+        tesseract --version >nul 2>&1
+        if %ERRORLEVEL% NEQ 0 (
+            echo [AVISO] Tesseract OCR nao encontrado. Instalando via winget/download...
+            winget --version >nul 2>&1
+            if %ERRORLEVEL% EQU 0 (
+                winget install -e --id UB-Mannheim.TesseractOCR --accept-package-agreements --accept-source-agreements
+            ) else (
+                powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe' -OutFile '%TEMP%\tesseract-setup.exe'"
+                if exist "%TEMP%\tesseract-setup.exe" (
+                    "%TEMP%\tesseract-setup.exe" /S /D=C:\Program Files\Tesseract-OCR
+                    del /f /q "%TEMP%\tesseract-setup.exe" >nul 2>&1
+                )
+            )
+        ) else (
+            echo [OK] Tesseract OCR detectado no sistema.
+        )
+    )
+
+    echo.
+    echo [OPCIONAL] Deseja instalar/verificar tambem o Ollama para Chat IA Local? ^(S/N^)
+    set /p inst_ollama="Resposta [N]: "
+    if /i "%inst_ollama%"=="S" (
+        ollama --version >nul 2>&1
+        if %ERRORLEVEL% NEQ 0 (
+            winget install -e --id Ollama.Ollama --accept-package-agreements --accept-source-agreements
+        )
+        echo Baixando modelos leves recomendados ^(qwen2.5:3b e nomic-embed-text^)...
+        ollama pull qwen2.5:3b
+        ollama pull nomic-embed-text
+    )
+
+    echo.
+    echo ============================================================================
+    echo  TUDO PRONTO! Iniciando o Sistema OCR...
+    echo ============================================================================
+    start "" "%~dp0OCR_Documentos.exe"
+    exit /b 0
+)
+
+REM ----------------------------------------------------------------------------
+REM MODO 2: Codigo-Fonte (instala Python 3.12 automaticamente se nao existir!)
+REM ----------------------------------------------------------------------------
 python --version >nul 2>&1
 if %ERRORLEVEL% NEQ 0 (
-    color 0C
-    echo [ERRO] Python nao foi encontrado no PATH
-    echo.
-    echo Instale Python 3.10+ de: https://www.python.org
-    echo Durante a instalacao, MARQUE "Add Python to PATH"
-    echo.
+    echo [AVISO] Python nao encontrado neste computador!
+    echo Instalando Python 3.12 automaticamente...
+    winget --version >nul 2>&1
+    if %ERRORLEVEL% EQU 0 (
+        winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+    ) else (
+        echo Baixando instalador oficial do Python 3.12.8 ^(64-bit^)...
+        powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.12.8/python-3.12.8-amd64.exe' -OutFile '%TEMP%\python-installer.exe'"
+        if exist "%TEMP%\python-installer.exe" (
+            "%TEMP%\python-installer.exe" /quiet InstallAllUsers=0 PrependPath=1 Include_test=0
+            del /f /q "%TEMP%\python-installer.exe" >nul 2>&1
+        )
+    )
+    set "PATH=%LOCALAPPDATA%\Programs\Python\Python312;%LOCALAPPDATA%\Programs\Python\Python312\Scripts;%ProgramFiles%\Python312;%ProgramFiles%\Python312\Scripts;%PATH%"
+)
+
+python --version >nul 2>&1
+if %ERRORLEVEL% NEQ 0 (
+    echo [ERRO] Nao foi possivel localizar o Python apos a tentativa automatica.
+    echo Feche e abra esta janela novamente ou instale em https://www.python.org ^(marcando Add Python to PATH^).
     pause
     exit /b 1
 )
 
-REM Mostra versão do Python
-echo [OK] Python detectado:
+echo [OK] Python ativo:
 python --version
 echo.
 
-REM ============================================================================
-REM Passo 1: Instalar pacotes Python
-REM ============================================================================
-echo Passo 1/3: Instalando pacotes Python...
-echo ============================================================================
-set REQ_FILE=requirements.txt
-if not exist %REQ_FILE% (
-    if exist txt\requirements.txt (
-        set REQ_FILE=txt\requirements.txt
-    )
+if not exist ".venv\Scripts\python.exe" (
+    echo Criando ambiente virtual isolado ^(.venv^)...
+    python -m venv .venv
 )
 
-if exist %REQ_FILE% (
-    echo Atualizando pip...
-    python -m pip install --upgrade pip -q
-    if %ERRORLEVEL% NEQ 0 (
-        color 0C
-        echo [AVISO] Nao foi possivel atualizar pip, continuando...
-        color 0A
-    )
-    
-    echo Instalando pacotes de %REQ_FILE%...
-    python -m pip install -r %REQ_FILE%
-    if %ERRORLEVEL% NEQ 0 (
-        color 0C
-        echo [ERRO] Falha ao instalar pacotes Python
-        echo.
-        echo Diagnostico:
-        echo - Verificar se %REQ_FILE% existe
-        echo - Verificar conexao com internet
-        echo - Executar como Administrador
-        pause
-        exit /b 1
-    )
-    echo [OK] Pacotes Python instalados com sucesso (%REQ_FILE%)
-) else (
-    color 0C
-    echo [ERRO] requirements.txt nao encontrado
-    echo.
-    echo Procurou em:
-    echo - requirements.txt (raiz)
-    echo - txt\requirements.txt
-    echo.
+set "PY_CMD=.venv\Scripts\python.exe"
+if not exist "%PY_CMD%" set "PY_CMD=python"
+
+echo Passo 1/2: Instalando bibliotecas Python ^(requirements.txt^)...
+"%PY_CMD%" -m pip install --upgrade pip -q
+"%PY_CMD%" -m pip install -r requirements.txt
+if %ERRORLEVEL% NEQ 0 (
+    echo [ERRO] Falha ao instalar pacotes Python. Verifique sua conexao com a internet.
     pause
     exit /b 1
 )
+
 echo.
-
-REM ============================================================================
-REM Passo 2: Instalar Tesseract OCR
-REM ============================================================================
-echo Passo 2/3: Verificando Tesseract OCR...
-echo ============================================================================
-
-tesseract --version >nul 2>&1
-if %ERRORLEVEL% EQU 0 (
-    echo [OK] Tesseract ja esta instalado:
-    tesseract --version
-    echo.
+echo Passo 2/2: Verificando Tesseract OCR...
+if exist "C:\Program Files\Tesseract-OCR\tesseract.exe" (
+    echo [OK] Tesseract OCR encontrado em C:\Program Files\Tesseract-OCR
 ) else (
-    echo [AVISO] Tesseract OCR nao foi encontrado
-    echo.
-    echo O Tesseract é necessario para o programa funcionar.
-    echo.
-    echo Opcoes de instalacao:
-    echo.
-    echo 1) Instalacao AUTOMATICA (recomendado):
-    echo    - Precisa de conexao com internet
-    echo    - Requer permissoes de administrador
-    echo.
-    echo 2) Instalacao MANUAL:
-    echo    - Baixe em: https://github.com/UB-Mannheim/tesseract/wiki
-    echo    - Procure por: tesseract-ocr-w64-setup-v5.x.exe
-    echo    - Instale em: C:\Program Files\Tesseract-OCR
-    echo.
-    echo Deseja fazer download e instalar AUTOMATICAMENTE? (S/N)
-    set /p choice="Resposta: "
-    
-    if /i "%choice%"=="S" (
-        color 0B
-        echo.
-        echo Baixando Tesseract OCR v5.4.1...
-        echo Isto pode levar alguns minutos...
-        echo.
-        
-        REM Baixa o instalador (pode customizar a versao)
-        powershell -Command "& {[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; (New-Object System.Net.WebClient).DownloadFile('https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.1/tesseract-ocr-w64-setup-v5.4.1.exe', 'tesseract-installer.exe')}"
-        
-        if exist tesseract-installer.exe (
-            echo [OK] Download completo
-            echo.
-            echo Iniciando instalacao do Tesseract...
-            tesseract-installer.exe /S /D=C:\Program Files\Tesseract-OCR
-            
-            REM Aguarda a instalacao
-            timeout /t 5 /nobreak
-            
-            REM Limpa o instalador
-            del tesseract-installer.exe
-            
-            REM Valida
-            tesseract --version >nul 2>&1
-            if %ERRORLEVEL% EQU 0 (
-                echo [OK] Tesseract instalado com sucesso!
-                tesseract --version
-            ) else (
-                color 0C
-                echo [ERRO] Tesseract nao foi instalado corretamente
-                echo Tente instalacao manual: https://github.com/UB-Mannheim/tesseract/wiki
-                pause
-            )
-        ) else (
-            color 0C
-            echo [ERRO] Nao foi possivel baixar o Tesseract
-            echo Tente instalacao manual: https://github.com/UB-Mannheim/tesseract/wiki
-            pause
-        )
+    tesseract --version >nul 2>&1
+    if %ERRORLEVEL% EQU 0 (
+        echo [OK] Tesseract OCR encontrado no PATH.
     ) else (
-        echo.
-        echo [AVISO] Tesseract nao sera instalado
-        echo O programa NAO funcionara sem o Tesseract
-        echo.
+        echo Instalando Tesseract OCR automaticamente...
+        winget --version >nul 2>&1
+        if %ERRORLEVEL% EQU 0 (
+            winget install -e --id UB-Mannheim.TesseractOCR --accept-package-agreements --accept-source-agreements
+        ) else (
+            powershell -NoProfile -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -Uri 'https://github.com/UB-Mannheim/tesseract/releases/download/v5.4.0.20240606/tesseract-ocr-w64-setup-5.4.0.20240606.exe' -OutFile '%TEMP%\tesseract-setup.exe'"
+            if exist "%TEMP%\tesseract-setup.exe" (
+                "%TEMP%\tesseract-setup.exe" /S /D=C:\Program Files\Tesseract-OCR
+                del /f /q "%TEMP%\tesseract-setup.exe" >nul 2>&1
+            )
+        )
     )
 )
-echo.
 
-REM ============================================================================
-REM Passo 3: Validacao
-REM ============================================================================
-echo Passo 3/3: Validando instalacao...
+echo.
 echo ============================================================================
-echo.
-
-python -c "import customtkinter; print('[OK] customtkinter instalado')" 2>nul || echo [ERRO] customtkinter nao instalado
-python -c "import pytesseract; print('[OK] pytesseract instalado')" 2>nul || echo [ERRO] pytesseract nao instalado
-python -c "import PIL; print('[OK] Pillow instalado')" 2>nul || echo [ERRO] Pillow nao instalado
-python -c "import cv2; print('[OK] OpenCV instalado')" 2>nul || echo [ERRO] OpenCV nao instalado
-python -c "import numpy; print('[OK] NumPy instalado')" 2>nul || echo [ERRO] NumPy nao instalado
-python -c "import pypdf; print('[OK] pypdf instalado')" 2>nul || echo [ERRO] pypdf nao instalado
-python -c "import openai; print('[OK] openai instalado')" 2>nul || echo [ERRO] openai nao instalado
-python -c "from deep_translator import GoogleTranslator; print('[OK] deep-translator instalado')" 2>nul || echo [ERRO] deep-translator nao instalado
-
-echo.
-tesseract --version >nul 2>&1
-if %ERRORLEVEL% EQU 0 (
-    echo [OK] Tesseract OCR detectado
-    tesseract --version
-    echo.
-    color 0A
-    echo ============================================================================
-    echo  SUCESSO! Todas as dependencias foram instaladas.
-    echo ============================================================================
-    echo.
-    echo Proximos passos:
-    echo 1. Execute: OCR_Documentos.exe
-    echo 2. Carregue uma imagem com texto
-    echo 3. Clique em "Processar" para testar a OCR
-    echo.
-) else (
-    color 0C
-    echo [ERRO] Tesseract OCR nao foi detectado!
-    echo.
-    echo O programa nao funcionara sem o Tesseract.
-    echo Instale manualmente em: C:\Program Files\Tesseract-OCR
-    echo Download: https://github.com/UB-Mannheim/tesseract/wiki
-    echo.
-)
-
+echo  SUCESSO! Ambiente pronto. Iniciando o Sistema OCR...
+echo ============================================================================
+start "" "%PY_CMD%" run_gui.py
 pause

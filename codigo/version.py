@@ -2,9 +2,9 @@
 Sistema de versionamento do OCR_Documentos
 """
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 __app_name__ = "OCR_Documentos"
-__author__ = "Marcus Vinicius"
+__author__ = "OCR_Documentos"
 
 # Repositório oficial conectado (origin)
 GITHUB_REPO_OWNER = "nascz"

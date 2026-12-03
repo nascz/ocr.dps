@@ -10,8 +10,11 @@ Módulos principais:
 - gui_ocr: Interface gráfica CustomTkinter
 """
 
-__version__ = "1.4.0"
-__author__ = "Marcus - UNEMAT"
+try:
+    from .version import __version__
+except ImportError:
+    __version__ = "1.3.1"
+__author__ = "OCR_Documentos"
 
 try:
     from .ocr_funcoes import processar_imagem, listar_imagens, criar_imagem_teste

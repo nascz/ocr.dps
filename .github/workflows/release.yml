@@ -1,36 +1,57 @@
-name: Release OCR Documentos
+name: Build & Release Portatil OCR Documentos
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  package-release:
+  build-portable-dist:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Package portable source zip
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install Python dependencies & PyInstaller
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}"
-          if (-not $tag.StartsWith("v")) {
-            $ver = Select-String -Path "codigo/version.py" -Pattern '__version__\s*=\s*"([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
-            $tag = "v$ver"
-          }
-          "TAG_NAME=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Compress-Archive -Path codigo, scripts, tests, docs, assets, run_gui.py, install.py, install_dependencies.bat, requirements.txt, requirements-ocr-extra.txt -DestinationPath "OCR_Documentos_$tag.zip" -Force
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
 
-      - name: Publish GitHub Release
+      - name: Install Tesseract OCR + por/eng/osd traineddata
+        shell: pwsh
+        run: |
+          choco install tesseract --no-progress -y
+          $tessDir = "C:\Program Files\Tesseract-OCR\tessdata"
+          New-Item -ItemType Directory -Force $tessDir | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/tesseract-ocr/tessdata_fast/raw/main/por.traineddata" -OutFile "$tessDir\por.traineddata"
+          Invoke-WebRequest -Uri "https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata" -OutFile "$tessDir\eng.traineddata"
+          Invoke-WebRequest -Uri "https://github.com/tesseract-ocr/tessdata_fast/raw/main/osd.traineddata" -OutFile "$tessDir\osd.traineddata"
+
+      - name: Read version & Build standalone dist ZIP (with .exe, Tesseract & .bat)
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path "codigo/version.py" -Pattern '__version__\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v$ver" }
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "TAG_NAME=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          python build_dist.py
+
+      - name: Publish / Update GitHub Release with Portable dist ZIP
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG_NAME }}
-          name: "Sistema OCR ${{ env.TAG_NAME }}"
+          target_commitish: ${{ github.sha }}
+          name: "Sistema OCR Portátil ${{ env.TAG_NAME }}"
           generate_release_notes: true
-          files: OCR_Documentos_*.zip
+          files: dist/OCR_Documentos_Portatil_v*.zip

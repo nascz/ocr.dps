@@ -30,8 +30,12 @@ resultados/textos_extraidos/
 resultados/conversa_export.json
 resultados/exportacao_*.csv
 
-# Office temp lock files, internal notes & old typo folder
+# Office temp lock files, local reports/presentations, internal notes & old typo folder
 ~$*
+Relatorio_*
+*.docx
+*.pptx
+docs/apresentacao_estagio3/
 .gitingnore/
 attantg/
 txt/

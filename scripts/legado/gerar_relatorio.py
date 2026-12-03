@@ -16,7 +16,7 @@ def gerar_relatorio_ascii():
 ║              RELATORIO MENSAL - ABRIL 2026                                  ║
 ║              Projeto OCR_Documentos - Estagio I                             ║
 ║                                                                              ║
-║              Desenvolvedor: Marcus Silva                                    ║
+║              Desenvolvedor: Equipe OCR_Documentos                            ║
 ║              Periodo: 01-09 de Abril de 2026                                ║
 ║              Status: OK - Marcos Importantes Alcancados                     ║
 ║                                                                              ║
@@ -315,7 +315,7 @@ VISUALIZACOES:
 
 ASSINATURA DIGITAL:
 
-Desenvolvedor:     Marcus Silva
+Desenvolvedor:     Equipe OCR_Documentos
 Data Relatorio:    09/04/2026
 Status Final:      ✅ APROVADO PARA PROXIMO SPRINT
 Proxima Atualizacao: 09/05/2026
