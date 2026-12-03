@@ -3,7 +3,8 @@ import os
 import sys
 import threading
 from datetime import datetime
-from tkinter import filedialog, messagebox, scrolledtext
+import tkinter as tk
+from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
@@ -24,7 +25,7 @@ from .ocr_funcoes import (
 )
 from .processing_panel import ProcessingPanel
 from .results_viewer import ResultsViewer
-from .theme import PALETA, apply_customtkinter_theme
+from .theme import DarkScrolledText, PALETA, apply_customtkinter_theme
 from .version import __version__, get_app_info
 
 apply_customtkinter_theme(ctk)
@@ -153,6 +154,16 @@ class OCRguiModerna:
         top_right_row = ctk.CTkFrame(right_header, fg_color="transparent")
         top_right_row.pack(anchor="e", pady=(10, 0))
 
+        self.spark_canvas = tk.Canvas(
+            top_right_row,
+            width=84,
+            height=24,
+            bg=PALETA["header"],
+            highlightthickness=0,
+            bd=0,
+        )
+        self.spark_canvas.pack(side="left", padx=(0, 8))
+
         self.lbl_llm_status = ctk.CTkLabel(
             top_right_row,
             text="IA Local: verificando...",
@@ -170,7 +181,7 @@ class OCRguiModerna:
 
         self.escala_menu = ctk.CTkOptionMenu(
             top_right_row,
-            values=["100%", "115%", "130%"],
+            values=["90%", "100%", "115%", "130%", "140%", "150%"],
             command=self._alterar_escala_ui,
             font=("Segoe UI", 9),
             fg_color=PALETA["botao_secundario"],
@@ -185,10 +196,16 @@ class OCRguiModerna:
         try:
             from .config import get_config_value
             esc_val = float(get_config_value("ui_scale", 1.05))
-            if esc_val >= 1.25:
+            if esc_val >= 1.45:
+                self.escala_menu.set("150%")
+            elif esc_val >= 1.35:
+                self.escala_menu.set("140%")
+            elif esc_val >= 1.22:
                 self.escala_menu.set("130%")
-            elif esc_val >= 1.10:
+            elif esc_val >= 1.08:
                 self.escala_menu.set("115%")
+            elif esc_val <= 0.94:
+                self.escala_menu.set("90%")
             else:
                 self.escala_menu.set("100%")
         except Exception:
@@ -243,13 +260,27 @@ class OCRguiModerna:
         )
         self.lbl_footer_left.pack(side="left", padx=14)
 
+        footer_right = ctk.CTkFrame(self.status_bar, fg_color="transparent")
+        footer_right.pack(side="right", padx=14)
+
+        self.lbl_footer_dot = ctk.CTkLabel(
+            footer_right,
+            text="●",
+            font=("Segoe UI", 10),
+            text_color=PALETA["accent"],
+        )
+        self.lbl_footer_dot.pack(side="left", padx=(0, 5))
+
         self.lbl_footer_right = ctk.CTkLabel(
-            self.status_bar,
+            footer_right,
             text="Base SQLite ativa",
             font=("Consolas", 9),
             text_color=PALETA["texto_terciario"],
         )
-        self.lbl_footer_right.pack(side="right", padx=14)
+        self.lbl_footer_right.pack(side="left")
+
+        self._toast_frame = None
+        self._toast_job = None
         
         # Criar abas
         self.criar_abas()
@@ -320,6 +351,18 @@ class OCRguiModerna:
         )
         self.sw_privado.pack(side="right", padx=12)
         
+        # Barra fina de transição animada acima do conteúdo das abas
+        self._transicao_job = None
+        self._transicao_bar = ctk.CTkProgressBar(
+            self.tab_container,
+            height=3,
+            corner_radius=2,
+            fg_color=PALETA["fundo_escuro"],
+            progress_color=PALETA["accent"],
+        )
+        self._transicao_bar.pack(fill="x", padx=2, pady=(6, 0))
+        self._transicao_bar.set(1.0)
+
         # Frame para conteúdo das abas
         self.content_frame = ctk.CTkFrame(
             self.tab_container,
@@ -328,15 +371,16 @@ class OCRguiModerna:
             border_width=1,
             border_color=PALETA["borda_aero"],
         )
-        self.content_frame.pack(fill="both", expand=True, padx=0, pady=(10, 0))
+        self.content_frame.pack(fill="both", expand=True, padx=0, pady=(4, 0))
         
         # Criar conteúdo das abas (inicialmente vazio)
         self.abas = {}
+        self._historico_dirty = True
         self.mudar_aba("processar")
     
     def _alterar_escala_ui(self, escolha: str):
-        """Ajusta dinamicamente a escala dos widgets (100% / 115% / 130%) e persiste na config."""
-        mapa = {"100%": 1.0, "115%": 1.15, "130%": 1.30}
+        """Ajusta dinamicamente a escala dos widgets (90% a 150%) e persiste na config."""
+        mapa = {"90%": 0.90, "100%": 1.0, "115%": 1.15, "130%": 1.30, "140%": 1.40, "150%": 1.50}
         fator = mapa.get(escolha, 1.0)
         try:
             ctk.set_widget_scaling(fator)
@@ -347,10 +391,35 @@ class OCRguiModerna:
             pass
 
     def _animar_transicao_aba(self):
-        """Pulso visual sutil na borda do painel de conteúdo durante a troca de aba."""
+        """Transição visual fluida na troca de abas (barra de varredura + pulso de borda)."""
         try:
-            self.content_frame.configure(border_color=PALETA["accent"])
-            self.root.after(180, lambda: self.content_frame.configure(border_color=PALETA["borda_aero"]))
+            if getattr(self, "_transicao_job", None) is not None:
+                try:
+                    self.root.after_cancel(self._transicao_job)
+                except Exception:
+                    pass
+                self._transicao_job = None
+
+            etapas = [
+                (0.15, PALETA["accent"]),
+                (0.45, PALETA["accent"]),
+                (0.78, PALETA["borda_violet"]),
+                (1.00, PALETA["borda_aero"]),
+            ]
+
+            def _passo(idx: int):
+                if idx >= len(etapas):
+                    self._transicao_job = None
+                    return
+                prog, cor = etapas[idx]
+                try:
+                    self._transicao_bar.set(prog)
+                    self.content_frame.configure(border_color=cor)
+                except Exception:
+                    return
+                self._transicao_job = self.root.after(22, lambda: _passo(idx + 1))
+
+            _passo(0)
         except Exception:
             pass
 
@@ -381,7 +450,7 @@ class OCRguiModerna:
 
         self.limpar_content()
 
-        # Criar aba apenas na primeira vez; nas próximas apenas reexibir mantendo todo estado!
+        # Criar aba apenas na primeira vez; nas próximas reexibir instantaneamente!
         if tab_name not in self.abas:
             container = ctk.CTkFrame(self.content_frame, fg_color="transparent")
             self.abas[tab_name] = container
@@ -396,20 +465,20 @@ class OCRguiModerna:
             elif tab_name == "stats":
                 self.criar_aba_stats(container)
         else:
-            # Refresh silencioso dos dados nas abas de consulta
             if tab_name == "resultados" and hasattr(self, "results_viewer"):
                 try:
-                    self.results_viewer.refresh()
+                    self.results_viewer.refresh(force=False)
                 except Exception:
                     pass
-            elif tab_name == "historico":
+            elif tab_name == "historico" and getattr(self, "_historico_dirty", False):
                 try:
                     self.mostrar_historico()
+                    self._historico_dirty = False
                 except Exception:
                     pass
             elif tab_name == "stats" and hasattr(self, "stats_panel"):
                 try:
-                    self.stats_panel.refresh()
+                    self.stats_panel.refresh(force=False)
                 except Exception:
                     pass
 
@@ -480,7 +549,8 @@ class OCRguiModerna:
                 self.gerenciador, 
                 get_selected_fn=lambda: self.selector.get_selected(),
                 processar_pasta_fn=processar_pasta,
-                on_documento_processado=self._on_documento_processado
+                on_documento_processado=self._on_documento_processado,
+                on_lote_concluido=self._on_lote_concluido,
             )
             self.processing_panel.pack(fill="both", expand=True, pady=(0, 10))
         except Exception as e:
@@ -498,11 +568,11 @@ class OCRguiModerna:
             texto_frame = ctk.CTkFrame(right_frame, fg_color=PALETA["fundo_escuro"])
             texto_frame.pack(fill="both", expand=True, pady=(0, 10))
             
-            self.texto_resultado = scrolledtext.ScrolledText(
-                texto_frame, 
+            self.texto_resultado = DarkScrolledText(
+                texto_frame,
                 font=("Courier New", 9),
-                bg=PALETA["fundo_escuro"], 
-                fg=PALETA["sucesso"], 
+                bg=PALETA["fundo_escuro"],
+                fg=PALETA["sucesso"],
                 insertbackground=PALETA["accent"],
                 height=12
             )
@@ -534,9 +604,12 @@ class OCRguiModerna:
                         self.processing_panel.set_dirs(imagens_dir=self.imagens_dir)
                     except Exception:
                         pass
-                # salvar config
+                # salvar config preservando outras preferencias
                 try:
-                    save_config({'imagens_dir': self.imagens_dir, 'resultados_dir': self.resultados_dir})
+                    cfg = load_config() or {}
+                    cfg['imagens_dir'] = self.imagens_dir
+                    cfg['resultados_dir'] = self.resultados_dir
+                    save_config(cfg)
                 except Exception:
                     pass
         except Exception as e:
@@ -569,9 +642,12 @@ class OCRguiModerna:
                     self.mostrar_historico()
                 except Exception:
                     pass
-                # salvar config
+                # salvar config preservando outras preferencias
                 try:
-                    save_config({'imagens_dir': self.imagens_dir, 'resultados_dir': self.resultados_dir})
+                    cfg = load_config() or {}
+                    cfg['imagens_dir'] = self.imagens_dir
+                    cfg['resultados_dir'] = self.resultados_dir
+                    save_config(cfg)
                 except Exception:
                     pass
         except Exception as e:
@@ -585,18 +661,172 @@ class OCRguiModerna:
             pass
     
     def _on_documento_processado(self):
-        """Callback acionado após processar documento para atualizar stats e histórico."""
+        """Marca abas de consulta para atualização sob demanda sem travar processamento em lote."""
+        self._historico_dirty = True
+        if hasattr(self, 'results_viewer') and self.results_viewer is not None:
+            try:
+                self.results_viewer.marcar_sujo()
+            except Exception:
+                pass
         if hasattr(self, 'stats_panel') and self.stats_panel is not None:
             try:
-                self.stats_panel.refresh()
+                if self.aba_atual == "stats":
+                    self.stats_panel.refresh(force=True)
+                else:
+                    self.stats_panel.marcar_sujo()
             except Exception:
                 pass
         if hasattr(self, 'texto_historico') and self.aba_atual == "historico":
             try:
                 self.mostrar_historico()
+                self._historico_dirty = False
             except Exception:
                 pass
         self._atualizar_indicadores_status()
+
+    def _on_lote_concluido(self, ok: int, err: int):
+        """Exibe notificação toast não-bloqueante no topo direito ao finalizar lote."""
+        if ok > 0 and err == 0:
+            self.mostrar_toast(
+                titulo=f"Sucesso: {ok}/{ok}",
+                subtitulo="Documento(s) extraído(s), validado(s) e indexado(s) no RAG.",
+                cor=PALETA["sucesso"],
+            )
+        elif ok > 0:
+            self.mostrar_toast(
+                titulo=f"Concluído: {ok} OK | {err} falha(s)",
+                subtitulo="Verifique o log do terminal para detalhes dos arquivos com falha.",
+                cor=PALETA["atencao"],
+            )
+        elif err > 0:
+            self.mostrar_toast(
+                titulo=f"Falha no lote ({err})",
+                subtitulo="Nenhum texto legível foi extraído neste lote.",
+                cor=PALETA["erro"],
+            )
+        self._atualizar_indicadores_status()
+
+    def mostrar_toast(self, titulo: str, subtitulo: str = "", cor=None, duracao_ms: int = 4500):
+        """Mostra toast discreto no canto superior direito que fecha automaticamente."""
+        cor_borda = cor or PALETA["sucesso"]
+        try:
+            if getattr(self, "_toast_job", None) is not None:
+                try:
+                    self.root.after_cancel(self._toast_job)
+                except Exception:
+                    pass
+                self._toast_job = None
+            if getattr(self, "_toast_frame", None) is not None:
+                try:
+                    self._toast_frame.destroy()
+                except Exception:
+                    pass
+                self._toast_frame = None
+
+            toast = ctk.CTkFrame(
+                self.root,
+                fg_color=PALETA["fundo_container"],
+                corner_radius=7,
+                border_width=1,
+                border_color=cor_borda,
+                width=310,
+            )
+            self._toast_frame = toast
+
+            ctk.CTkFrame(toast, width=4, fg_color=cor_borda, corner_radius=2).pack(side="left", fill="y", padx=(2, 8), pady=6)
+
+            txt_box = ctk.CTkFrame(toast, fg_color="transparent")
+            txt_box.pack(side="left", fill="both", expand=True, pady=8)
+
+            ctk.CTkLabel(
+                txt_box,
+                text=titulo,
+                font=("Segoe UI", 11, "bold"),
+                text_color=PALETA["texto_principal"],
+                anchor="w",
+            ).pack(anchor="w")
+            if subtitulo:
+                ctk.CTkLabel(
+                    txt_box,
+                    text=subtitulo,
+                    font=("Segoe UI", 9),
+                    text_color=PALETA["texto_secundario"],
+                    wraplength=235,
+                    justify="left",
+                    anchor="w",
+                ).pack(anchor="w", pady=(2, 0))
+
+            ctk.CTkButton(
+                toast,
+                text="×",
+                width=22,
+                height=22,
+                font=("Segoe UI", 12, "bold"),
+                fg_color="transparent",
+                hover_color=PALETA["botao_secundario"],
+                text_color=PALETA["texto_secundario"],
+                command=self._fechar_toast,
+            ).pack(side="right", anchor="n", padx=(4, 6), pady=6)
+
+            toast.place(relx=1.0, x=-18, y=78, anchor="ne")
+            toast.lift()
+            self._toast_job = self.root.after(duracao_ms, self._fechar_toast)
+        except Exception:
+            pass
+
+    def _fechar_toast(self):
+        try:
+            if getattr(self, "_toast_job", None) is not None:
+                self.root.after_cancel(self._toast_job)
+                self._toast_job = None
+        except Exception:
+            pass
+        try:
+            if getattr(self, "_toast_frame", None) is not None:
+                self._toast_frame.destroy()
+                self._toast_frame = None
+        except Exception:
+            pass
+
+    def _desenhar_sparkline_header(self, pontos: list):
+        """Desenha mini gráfico de atividade recente no cabeçalho (Canvas leve)."""
+        if not hasattr(self, "spark_canvas") or self.spark_canvas is None:
+            return
+        try:
+            c = self.spark_canvas
+            w = 84
+            h = 24
+            c.delete("all")
+            if not pontos or len(pontos) < 2:
+                pontos = [4.0, 7.0, 5.0, 9.0, 6.0, 11.0, 7.0, 8.0]
+            vals = [float(p) for p in pontos[-14:]]
+            vmin = min(vals)
+            vmax = max(vals)
+            span = (vmax - vmin) or 1.0
+            passo_x = (w - 6) / float(max(len(vals) - 1, 1))
+            coords = []
+            for idx, v in enumerate(vals):
+                px = 3 + idx * passo_x
+                norm = (v - vmin) / span
+                py = (h - 5) - norm * (h - 10)
+                coords.append((px, py))
+
+            # Linha de base discreta + área suave + curva ciano
+            c.create_line(2, h - 3, w - 2, h - 3, fill=PALETA["borda_aero"], width=1)
+            poly = [coords[0][0], h - 3]
+            for px, py in coords:
+                poly.extend([px, py])
+            poly.extend([coords[-1][0], h - 3])
+            c.create_polygon(*poly, fill="#0c2836", outline="")
+
+            flat = []
+            for px, py in coords:
+                flat.extend([px, py])
+            c.create_line(*flat, fill=PALETA["accent"], width=1.6, smooth=True)
+            lx, ly = coords[-1]
+            c.create_oval(lx - 2, ly - 2, lx + 2, ly + 2, fill=PALETA["sucesso"], outline="")
+        except Exception:
+            pass
 
     def _alternar_modo_privado(self):
         try:
@@ -617,28 +847,62 @@ class OCRguiModerna:
         def _check_ia():
             ativo = False
             nome = "Offline"
+            modelo_txt = ""
             try:
-                from .llm_router import status_provedores
+                from .llm_router import status_provedores, PROVEDORES_REGISTRY
                 for p in status_provedores():
                     if not p.get("externo") and p.get("disponivel"):
                         ativo = True
                         nome = p.get("nome", "local")
+                        if nome == "ollama":
+                            try:
+                                from .config import get_config_value
+                                modelo_txt = str(get_config_value("ollama_model") or "").strip()
+                                if not modelo_txt:
+                                    modelo_txt = PROVEDORES_REGISTRY["ollama"]._obter_modelo()
+                            except Exception:
+                                pass
                         break
+            except Exception:
+                pass
+
+            amostras_spark = []
+            try:
+                import sqlite3
+                from .db_metricas import get_db_path
+                dbp = get_db_path()
+                if os.path.exists(dbp):
+                    conn = sqlite3.connect(dbp, timeout=2.0)
+                    rows = conn.execute(
+                        "SELECT latencia_ms FROM execucoes ORDER BY id DESC LIMIT 12"
+                    ).fetchall()
+                    conn.close()
+                    amostras_spark = [max(1.0, float(r[0] or 1.0)) for r in reversed(rows)]
             except Exception:
                 pass
 
             def _apply():
                 try:
+                    self._desenhar_sparkline_header(amostras_spark)
                     if ativo:
+                        tag_mod = f" [{modelo_txt}]" if modelo_txt else " [ONLINE]"
                         self.lbl_llm_status.configure(
-                            text=f"IA Local: {nome} [ONLINE]",
+                            text=f"IA Local: {nome}{tag_mod}",
                             text_color=PALETA["sucesso"],
+                            cursor="",
                         )
+                        self.lbl_llm_status.unbind("<Button-1>")
+                        if hasattr(self, "lbl_footer_dot"):
+                            self.lbl_footer_dot.configure(text_color=PALETA["sucesso"])
                     else:
                         self.lbl_llm_status.configure(
-                            text="IA Local: Offline (Fallback Regex)",
+                            text="IA Local: Offline (Clique p/ ligar Ollama)",
                             text_color=PALETA["atencao"],
+                            cursor="hand2",
                         )
+                        self.lbl_llm_status.bind("<Button-1>", lambda _e: self._ligar_ollama_header())
+                        if hasattr(self, "lbl_footer_dot"):
+                            self.lbl_footer_dot.configure(text_color=PALETA["accent"])
                 except Exception:
                     pass
 
@@ -649,6 +913,41 @@ class OCRguiModerna:
 
         threading.Thread(target=_check_ia, daemon=True).start()
 
+    def _ligar_ollama_header(self):
+        """Inicia o serviço local do Ollama em segundo plano quando clicado no badge."""
+        try:
+            self.lbl_llm_status.configure(text="IA Local: ligando Ollama...", text_color=PALETA["accent"])
+        except Exception:
+            pass
+
+        def _worker():
+            ok, msg = False, ""
+            try:
+                from .llm_router import iniciar_servico_ollama
+                ok, msg = iniciar_servico_ollama(esperar_s=6.0)
+            except Exception as e:
+                msg = str(e)
+
+            def _done():
+                self.mostrar_toast(
+                    titulo="Ollama Local" if ok else "Ollama Offline",
+                    subtitulo=msg,
+                    cor=PALETA["sucesso"] if ok else PALETA["atencao"],
+                )
+                self._atualizar_indicadores_status()
+                if hasattr(self, "chat_panel") and self.chat_panel is not None:
+                    try:
+                        self.chat_panel._atualizar_modelos_ollama_async()
+                    except Exception:
+                        pass
+
+            try:
+                self.root.after(0, _done)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def criar_aba_chat(self, parent_frame=None):
         """Aba para Chat com IA e RAG"""
         alvo = parent_frame or self.content_frame
@@ -658,7 +957,7 @@ class OCRguiModerna:
             from chat_panel import ChatPanel
 
         self.chat_panel = ChatPanel(
-            alvo, sessao_id="sessao_gui"
+            alvo, sessao_id="sessao_gui", on_status_change=self._atualizar_indicadores_status
         )
         self.chat_panel.pack(fill="both", expand=True, padx=10, pady=10)
 
@@ -753,7 +1052,7 @@ class OCRguiModerna:
             border_width=1,
             border_color=PALETA["borda_aero"],
             corner_radius=5,
-            command=lambda: exportar_para_csv(self.gerenciador, self.resultados_dir) and messagebox.showinfo("Exportado", f"CSV salvo em:\n{self.resultados_dir}"),
+            command=self.exportar_csv_historico,
             height=32,
             width=96
         ).pack(side="left", padx=3)
@@ -800,13 +1099,12 @@ class OCRguiModerna:
         ).pack(side="left", padx=3)
         
         # Tabela de histórico
-        self.texto_historico = scrolledtext.ScrolledText(
+        self.texto_historico = DarkScrolledText(
             alvo,
             font=("Consolas", 11),
             bg=PALETA["console_bg"],
             fg=PALETA["texto_principal"],
             insertbackground=PALETA["accent"],
-            relief="flat",
             highlightthickness=1,
             highlightbackground=PALETA["borda_aero"],
             highlightcolor=PALETA["borda_ativa"],
@@ -957,8 +1255,135 @@ class OCRguiModerna:
         except Exception as e:
             messagebox.showerror("Erro", f"Erro ao reclassificar: {e}")
 
+    def _exibir_previa_csv_modal(self, caminho_csv: str, titulo: str):
+        """Exibe o conteúdo de um CSV/Planilha KIE em janela escura tabular com botões de abrir."""
+        import csv
+        import subprocess
+
+        linhas_fmt = []
+        total_regs = 0
+        try:
+            with open(caminho_csv, "r", encoding="utf-8-sig", errors="replace") as f:
+                amostra = f.read(4096)
+                f.seek(0)
+                delim = ";" if amostra.count(";") >= amostra.count(",") else ","
+                rows = list(csv.reader(f, delimiter=delim))
+            if rows:
+                cab = rows[0]
+                dados = rows[1:]
+                total_regs = len(dados)
+                larguras = [
+                    min(28, max(len(str(r[c] if c < len(r) else "")) for r in rows[:120]))
+                    for c in range(len(cab))
+                ]
+                def _fmt(row):
+                    celulas = []
+                    for idx, w in enumerate(larguras):
+                        v = str(row[idx] if idx < len(row) else "").replace("\n", " ")
+                        if len(v) > w:
+                            v = v[: max(1, w - 1)] + "…"
+                        celulas.append(v.ljust(w))
+                    return " | ".join(celulas)
+
+                linhas_fmt.append(_fmt(cab))
+                linhas_fmt.append("-" * len(linhas_fmt[0]))
+                for r in dados:
+                    linhas_fmt.append(_fmt(r))
+            else:
+                linhas_fmt.append("(Arquivo vazio)")
+        except Exception as e:
+            linhas_fmt.append(f"Erro ao ler CSV: {e}")
+
+        win = ctk.CTkToplevel(self.root)
+        win.title(titulo)
+        win.geometry("980x560")
+        win.configure(fg_color=PALETA["fundo_escuro"])
+        try:
+            win.transient(self.root)
+        except Exception:
+            pass
+
+        top_m = ctk.CTkFrame(win, fg_color="transparent")
+        top_m.pack(fill="x", padx=14, pady=(12, 6))
+        ctk.CTkLabel(
+            top_m,
+            text=f"{titulo} ({total_regs} registro(s))",
+            font=("Segoe UI", 13, "bold"),
+            text_color=PALETA["accent"],
+        ).pack(side="left")
+        ctk.CTkLabel(
+            top_m,
+            text=caminho_csv,
+            font=("Consolas", 9),
+            text_color=PALETA["texto_terciario"],
+        ).pack(side="right")
+
+        box = DarkScrolledText(
+            win,
+            font=("Consolas", 9),
+            bg=PALETA["console_bg"],
+            fg=PALETA["texto_principal"],
+            wrap="none",
+            padx=8,
+            pady=8,
+        )
+        box.pack(fill="both", expand=True, padx=14, pady=(0, 10))
+        box.insert("1.0", "\n".join(linhas_fmt))
+        box.config(state="disabled")
+
+        foot = ctk.CTkFrame(win, fg_color="transparent")
+        foot.pack(fill="x", padx=14, pady=(0, 12))
+
+        def _abrir_arq():
+            try:
+                if sys.platform == "win32":
+                    os.startfile(caminho_csv)  # type: ignore[attr-defined]
+                else:
+                    subprocess.Popen(["xdg-open", caminho_csv])
+            except Exception as ex:
+                messagebox.showerror("Erro", str(ex))
+
+        def _abrir_dir():
+            try:
+                pasta = os.path.dirname(os.path.abspath(caminho_csv))
+                if sys.platform == "win32":
+                    subprocess.Popen(f'explorer "{pasta}"')
+                else:
+                    subprocess.Popen(["xdg-open", pasta])
+            except Exception as ex:
+                messagebox.showerror("Erro", str(ex))
+
+        ctk.CTkButton(
+            foot, text="Abrir Arquivo", command=_abrir_arq,
+            fg_color=PALETA["botao_primario"], hover_color=PALETA["botao_hover"],
+            text_color=PALETA["texto_branco"], width=120, height=30, corner_radius=5,
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(
+            foot, text="Abrir Pasta", command=_abrir_dir,
+            fg_color=PALETA["botao_secundario"], hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"], border_width=1, border_color=PALETA["borda_aero"],
+            width=110, height=30, corner_radius=5,
+        ).pack(side="left")
+        ctk.CTkButton(
+            foot, text="Fechar", command=win.destroy,
+            fg_color=PALETA["botao_secundario"], hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"], border_width=1, border_color=PALETA["borda_aero"],
+            width=95, height=30, corner_radius=5,
+        ).pack(side="right")
+
+    def exportar_csv_historico(self):
+        """Exporta histórico para CSV e exibe prévia legível na tela."""
+        try:
+            caminho = exportar_para_csv(self.gerenciador, self.resultados_dir)
+            if not caminho or not os.path.exists(caminho):
+                messagebox.showinfo("Aviso", "Nenhum documento no histórico para exportar.")
+                return
+            self._exibir_previa_csv_modal(caminho, titulo="Exportação do Histórico (CSV)")
+        except Exception as e:
+            messagebox.showerror("Erro", f"Erro ao exportar CSV: {e}")
+
     def exportar_planilha_kie(self):
-        """Exporta planilha CSV consolidada com campos KIE e auditoria de todos os documentos."""
+        """Exporta planilha CSV consolidada com campos KIE e exibe prévia na tela."""
         try:
             from .exportacao import exportar_lote_planilha
 
@@ -966,22 +1391,21 @@ class OCRguiModerna:
             destino = os.path.join(self.resultados_dir, "planilha_kie_consolidada.csv")
             db_path = getattr(getattr(self.gerenciador, "db", None), "db_path", None)
             res = exportar_lote_planilha(destino, db_path=db_path)
-            messagebox.showinfo(
-                "Planilha KIE Exportada",
-                f"Total exportado: {res['total_linhas']} documento(s)\n"
-                f"Arquivo salvo em:\n{res['caminho']}",
+            self._exibir_previa_csv_modal(
+                res["caminho"],
+                titulo=f"Planilha KIE Consolidada ({res['total_linhas']} docs)",
             )
         except Exception as e:
             messagebox.showerror("Erro", f"Erro ao exportar planilha KIE: {e}")
 
     def organizar_pastas_por_classe(self):
-        """Organiza cópias dos documentos e textos em subpastas pela classe detectada."""
+        """Organiza cópias dos documentos de entrada e textos em subpastas pela classe detectada."""
         try:
             from .exportacao import organizar_por_classe
 
             destino = filedialog.askdirectory(
-                initialdir=self.resultados_dir,
-                title="Selecione a pasta de destino para organizar por classe",
+                initialdir=self.imagens_dir,
+                title="Selecione a pasta de destino para organizar os arquivos por classe",
             )
             if not destino:
                 return

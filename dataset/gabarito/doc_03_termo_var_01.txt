@@ -1,0 +1,15 @@
+TERMO DE HOMOLOGAÇÃO DE PROJETO TÉCNICO
+
+INSTITUTO DE DESENVOLVIMENTO DE SOFTWARE E PROCESSAMENTO DE DADOS
+COMITÊ DE AVALIAÇÃO DE SISTEMAS EMBARCADOS
+
+Fica homologado nesta data o relatório final de testes referente ao
+módulo de visão computacional e reconhecimento de texto estruturado.
+O projeto atingiu os índices mínimos exigidos de acurácia e tempo.
+
+Parâmetros Aprovados:
+- Tempo médio de inferência inferior a 15000 milissegundos
+- Taxa de acurácia de caracteres superior a 85 por cento
+- Resiliência a distorções de perspectiva e variações de iluminação
+
+Comissão Avaliadora Independente - Portaria 104/2026

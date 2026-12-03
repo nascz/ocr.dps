@@ -68,54 +68,6 @@ def get_active_provider_info() -> Dict[str, Any]:
     return info
 
 
-def _build_client():
-    """Retorna cliente OpenAI-compatible conectado ao provedor ativo sem chamadas espúrias."""
-    try:
-        from openai import OpenAI
-        import httpx
-    except ImportError:
-        return None
-
-    try:
-        from .config import load_config, get_api_key
-        cfg = load_config() or {}
-    except Exception:
-        cfg = {}
-
-    ollama_url = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434/v1")
-    if get_ollama_status():
-        try:
-            http_client = httpx.Client(base_url=ollama_url, timeout=30.0)
-            return OpenAI(api_key="ollama", base_url=ollama_url, http_client=http_client)
-        except Exception:
-            pass
-
-    groq_key = os.getenv("GROQ_API_KEY") or cfg.get("groq_api_key")
-    if groq_key and str(groq_key).strip():
-        try:
-            return OpenAI(api_key=str(groq_key).strip(), base_url="https://api.groq.com/openai/v1")
-        except Exception:
-            pass
-
-    deepseek_key = os.getenv("DEEPSEEK_API_KEY") or cfg.get("deepseek_api_key")
-    if deepseek_key and str(deepseek_key).strip():
-        try:
-            base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
-            http_client = httpx.Client(base_url=base_url, timeout=30.0)
-            return OpenAI(api_key=str(deepseek_key).strip(), base_url=base_url, http_client=http_client)
-        except Exception:
-            pass
-
-    openai_key = os.getenv("OPENAI_API_KEY") or cfg.get("openai_api_key")
-    if openai_key and str(openai_key).strip():
-        try:
-            return OpenAI(api_key=str(openai_key).strip())
-        except Exception:
-            pass
-
-    return None
-
-
 def run_completion(
     prompt: str,
     system: Optional[str] = None,

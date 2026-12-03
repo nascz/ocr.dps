@@ -1,0 +1,10 @@
+# Dependências opcionais para motores neurais de OCR adicionais
+# Utilizadas pelo TCC para comparação de desempenho entre motores
+# Instalação manual opcional: pip install -r requirements-ocr-extra.txt
+
+easyocr>=1.7.0
+paddlepaddle>=2.6.0; sys_platform == "linux"
+paddlepaddle>=2.6.0; sys_platform == "win32"
+paddleocr>=2.7.0
+torch>=2.0.0
+torchvision>=0.15.0

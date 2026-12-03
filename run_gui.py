@@ -1,13 +1,28 @@
 """Entry point para iniciar o Sistema OCR com Splash Screen estilizada e animada."""
 import os
 import sys
+import threading
 
 project_root = os.path.abspath(os.path.dirname(__file__))
 if project_root not in sys.path:
     sys.path.insert(0, project_root)
 
 
+def _auto_sync_git_background() -> None:
+    """Sincroniza silenciosamente novos commits de origin/main quando executado em clone limpo."""
+    try:
+        from codigo.config import get_config_value
+        if not bool(get_config_value("auto_git_pull_startup", True)):
+            return
+        from codigo.auto_updater import UpdateChecker
+        UpdateChecker().sync_git_if_repo(timeout=5)
+    except Exception:
+        pass
+
+
 def main() -> None:
+    threading.Thread(target=_auto_sync_git_background, daemon=True).start()
+
     import customtkinter as ctk
     from codigo.config import get_config_value
     from codigo.splash import SplashScreen

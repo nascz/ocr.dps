@@ -131,9 +131,20 @@ class GerenciadorDocumentos:
                         confianca_ocr=confianca_ocr
                     )
                     from .rag import indexar_documento
-                    indexar_documento(doc_id)
+                    indexar_documento(doc_id, db_path=self.db.db_path)
                 except Exception as ex_rag:
                     print(f"Erro ao indexar no RAG: {ex_rag}")
+                try:
+                    from .kie import extrair_campos
+                    extrair_campos(
+                        texto=str(texto_conteudo),
+                        tipo=tipo_documento,
+                        doc_id=doc_id,
+                        db_path=self.db.db_path,
+                        usar_llm=False,
+                    )
+                except Exception:
+                    pass
             
             # Registrar métrica operacional da classificação
             try:

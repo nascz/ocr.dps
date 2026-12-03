@@ -5,8 +5,9 @@ Classes:
   StatsPanel: Painel de estatísticas em CustomTkinter
 """
 
+import tkinter as tk
 import customtkinter as ctk
-from typing import Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .database import Database
 from .theme import PALETA
@@ -52,7 +53,7 @@ class StatsPanel(ctk.CTkFrame):
             border_width=1,
             border_color=PALETA["borda_aero"],
             corner_radius=5,
-            command=self.refresh,
+            command=lambda: self.refresh(force=True),
             width=95,
             height=28
         )
@@ -120,7 +121,11 @@ class StatsPanel(ctk.CTkFrame):
         self.frame_stats = ctk.CTkFrame(self, fg_color="transparent")
         self.frame_stats.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         
+        self._dirty = True
         self.atualizar_stats()
+
+    def marcar_sujo(self) -> None:
+        self._dirty = True
 
     def _gerar_relatorio(self) -> None:
         """Gera relatório estatístico e exibe em janela dedicada."""
@@ -175,77 +180,270 @@ class StatsPanel(ctk.CTkFrame):
             from tkinter import messagebox
             messagebox.showerror("Erro", f"Erro ao gerar relatório: {e}")
     
+    def _coletar_dados_dashboard(self) -> Dict[str, Any]:
+        """Coleta estatísticas do banco, KIE, FAISS e métricas em conexão segura."""
+        import os
+        import sqlite3
+
+        stats = self.db.obter_estatisticas()
+        dados: Dict[str, Any] = {
+            "total_docs": int(stats.get("total_documentos", 0) or 0),
+            "tamanho_mb": float(stats.get("tamanho_total_mb", 0.0) or 0.0),
+            "precisao_media": float(stats.get("precisao_media", 0.0) or 0.0),
+            "por_tipo": dict(stats.get("por_tipo", {}) or {}),
+            "total_textos": 0,
+            "total_chunks": 0,
+            "docs_com_prec": 0,
+            "prec_media_positiva": 0.0,
+            "faixas_ocr": {"alta": 0, "media": 0, "baixa": 0},
+            "kie_docs": 0,
+            "kie_validos": 0,
+            "kie_revisao": 0,
+            "kie_score_medio": 0.0,
+            "resumo_prov": {},
+            "etapas": [],
+            "faiss_disponivel": False,
+            "privado": False,
+        }
+
+        try:
+            import faiss  # noqa: F401
+            dados["faiss_disponivel"] = True
+        except Exception:
+            dados["faiss_disponivel"] = False
+
+        try:
+            from .llm_router import modo_privado
+            dados["privado"] = bool(modo_privado())
+        except Exception:
+            pass
+
+        try:
+            conn = sqlite3.connect(self.db.db_path, timeout=5.0)
+            cur = conn.cursor()
+            dados["total_textos"] = int(cur.execute("SELECT COUNT(*) FROM textos_extraidos").fetchone()[0] or 0)
+            dados["total_chunks"] = int(
+                cur.execute(
+                    """
+                    SELECT COUNT(*) FROM chunks c
+                    JOIN textos_extraidos t ON t.id = c.texto_id
+                    JOIN documentos d ON d.id = t.documento_id
+                    WHERE c.embedding IS NOT NULL
+                    """
+                ).fetchone()[0] or 0
+            )
+            row_p = cur.execute("SELECT COUNT(*), AVG(precisao) FROM documentos WHERE precisao > 0").fetchone()
+            if row_p and row_p[0]:
+                dados["docs_com_prec"] = int(row_p[0])
+                dados["prec_media_positiva"] = float(row_p[1] or 0.0)
+
+            faixa_row = cur.execute(
+                """
+                SELECT
+                    SUM(CASE WHEN COALESCE(confianca_ocr, precisao, 0) >= 80 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN COALESCE(confianca_ocr, precisao, 0) >= 60 AND COALESCE(confianca_ocr, precisao, 0) < 80 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN COALESCE(confianca_ocr, precisao, 0) > 0 AND COALESCE(confianca_ocr, precisao, 0) < 60 THEN 1 ELSE 0 END)
+                FROM documentos
+                """
+            ).fetchone()
+            if faixa_row:
+                dados["faixas_ocr"] = {
+                    "alta": int(faixa_row[0] or 0),
+                    "media": int(faixa_row[1] or 0),
+                    "baixa": int(faixa_row[2] or 0),
+                }
+
+            # KIE (último registro por doc_id)
+            tbls = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "extracoes_kie" in tbls:
+                row_k = cur.execute(
+                    """
+                    SELECT COUNT(*),
+                           SUM(CASE WHEN k.precisa_revisao = 0 THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN k.precisa_revisao = 1 THEN 1 ELSE 0 END),
+                           AVG(k.score)
+                    FROM extracoes_kie k
+                    INNER JOIN (
+                        SELECT doc_id, MAX(id) AS max_id
+                        FROM extracoes_kie
+                        WHERE doc_id IS NOT NULL
+                        GROUP BY doc_id
+                    ) ult ON ult.max_id = k.id
+                    """
+                ).fetchone()
+                if row_k and row_k[0]:
+                    dados["kie_docs"] = int(row_k[0] or 0)
+                    dados["kie_validos"] = int(row_k[1] or 0)
+                    dados["kie_revisao"] = int(row_k[2] or 0)
+                    dados["kie_score_medio"] = float(row_k[3] or 0.0)
+
+            if "execucoes" in tbls:
+                rows_et = cur.execute(
+                    """
+                    SELECT etapa, COUNT(*), AVG(latencia_ms), SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END)
+                    FROM execucoes
+                    GROUP BY etapa
+                    ORDER BY AVG(latencia_ms) DESC
+                    LIMIT 8
+                    """
+                ).fetchall()
+                dados["etapas"] = [
+                    (str(r[0] or "-"), int(r[1] or 0), float(r[2] or 0.0), int(r[3] or 0))
+                    for r in rows_et
+                ]
+            conn.close()
+        except Exception:
+            pass
+
+        try:
+            from .metricas import resumo_por_provedor
+            db_m = getattr(self.db, "db_path", None)
+            if db_m and os.path.exists(db_m):
+                dados["resumo_prov"] = resumo_por_provedor(db_path=db_m) or {}
+            else:
+                dados["resumo_prov"] = resumo_por_provedor() or {}
+        except Exception:
+            pass
+
+        return dados
+
+    def _criar_grafico_barras(
+        self,
+        parent,
+        titulo: str,
+        itens: List[Tuple[str, float, str, str]],
+        vazio_msg: str,
+        altura_min: int = 210,
+    ) -> ctk.CTkFrame:
+        """Cria painel escuro com gráfico de barras horizontais responsivo em Canvas."""
+        painel = ctk.CTkFrame(
+            parent,
+            fg_color=PALETA["console_bg"],
+            corner_radius=6,
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+        )
+        ctk.CTkLabel(
+            painel,
+            text=titulo,
+            font=("Segoe UI", 11, "bold"),
+            text_color=PALETA["texto_principal"],
+        ).pack(anchor="w", padx=12, pady=(10, 4))
+
+        if not itens:
+            ctk.CTkLabel(
+                painel,
+                text=vazio_msg,
+                font=("Segoe UI", 10),
+                text_color=PALETA["texto_terciario"],
+                justify="left",
+            ).pack(anchor="w", padx=12, pady=(8, 16))
+            return painel
+
+        altura = max(altura_min, 16 + len(itens) * 28)
+        canvas = tk.Canvas(
+            painel,
+            bg=PALETA["console_bg"],
+            highlightthickness=0,
+            bd=0,
+            height=altura,
+        )
+        canvas.pack(fill="both", expand=True, padx=10, pady=(2, 10))
+
+        max_val = max((v for _, v, _, _ in itens), default=1.0) or 1.0
+
+        def _redesenhar(_event=None):
+            w = max(canvas.winfo_width(), 320)
+            canvas.delete("all")
+            rotulo_w = min(168, int(w * 0.36))
+            valor_w = min(132, int(w * 0.30))
+            bar_x0 = rotulo_w + 8
+            bar_max_w = max(48, w - bar_x0 - valor_w - 10)
+            y = 10
+            for label_txt, val, detalhe_txt, cor in itens:
+                cy = y + 9
+                canvas.create_text(
+                    4, cy, anchor="w",
+                    text=label_txt[:22],
+                    fill=PALETA["texto_principal"],
+                    font=("Segoe UI", 9),
+                )
+                # Trilho escuro da barra
+                canvas.create_rectangle(
+                    bar_x0, y + 3, bar_x0 + bar_max_w, y + 15,
+                    fill=PALETA["fundo_claro"], outline=PALETA["borda_aero"], width=1,
+                )
+                larg = int(bar_max_w * min(max(val / max_val, 0.0), 1.0))
+                if val > 0 and larg < 4:
+                    larg = 4
+                if larg > 0:
+                    canvas.create_rectangle(
+                        bar_x0, y + 3, bar_x0 + larg, y + 15,
+                        fill=cor, outline="",
+                    )
+                canvas.create_text(
+                    bar_x0 + bar_max_w + 8, cy, anchor="w",
+                    text=detalhe_txt,
+                    fill=PALETA["texto_secundario"],
+                    font=("Consolas", 9),
+                )
+                y += 27
+
+        canvas.bind("<Configure>", _redesenhar)
+        canvas.after(20, _redesenhar)
+        return painel
+
     def atualizar_stats(self) -> None:
-        """Atualiza estatísticas do banco de dados."""
-        # Limpar frame anterior
+        """Renderiza dashboard visual com KPIs, gráficos de barras e telemetria OCR/KIE/RAG."""
         for widget in self.frame_stats.winfo_children():
             widget.destroy()
-        
+
         if not self.db:
-            label = ctk.CTkLabel(
+            ctk.CTkLabel(
                 self.frame_stats,
                 text="Banco de dados não inicializado",
-                text_color=PALETA["erro"]
-            )
-            label.pack(pady=10)
+                text_color=PALETA["erro"],
+            ).pack(pady=10)
             return
-        
+
         try:
-            stats = self.db.obter_estatisticas()
+            d = self._coletar_dados_dashboard()
+            scroll = ctk.CTkScrollableFrame(
+                self.frame_stats,
+                fg_color="transparent",
+                scrollbar_button_color=PALETA["borda_aero"],
+                scrollbar_button_hover_color=PALETA["botao_primario"],
+            )
+            scroll.pack(fill="both", expand=True)
 
-            # Consultar contagem de chunks/textos e precisão real (ignorando registros legados com 0.0)
-            total_chunks = 0
-            total_textos = 0
-            docs_com_prec = 0
-            prec_media_positiva = 0.0
-            try:
-                import sqlite3
-                conn = sqlite3.connect(self.db.db_path)
-                cur = conn.cursor()
-                cur.execute("SELECT COUNT(*) FROM textos_extraidos")
-                total_textos = cur.fetchone()[0]
-                cur.execute("SELECT COUNT(*) FROM chunks")
-                total_chunks = cur.fetchone()[0]
-                cur.execute("SELECT COUNT(*), AVG(precisao) FROM documentos WHERE precisao > 0")
-                row_p = cur.fetchone()
-                if row_p and row_p[0]:
-                    docs_com_prec = int(row_p[0])
-                    prec_media_positiva = float(row_p[1] or 0.0)
-                conn.close()
-            except Exception:
-                pass
-
-            # Consultar métricas de execução (OCR + LLM)
-            resumo_prov = {}
-            total_execs = 0
-            try:
-                from .metricas import resumo_por_provedor
-                resumo_prov = resumo_por_provedor() or {}
-                total_execs = sum(v.get("total_execucoes", 0) for v in resumo_prov.values())
-            except Exception:
-                pass
-
-            total_docs = stats.get("total_documentos", 0)
-            tamanho_mb = stats.get("tamanho_total_mb", 0.0)
-            if docs_com_prec > 0:
-                prec_pct = prec_media_positiva if prec_media_positiva > 1.0 else (prec_media_positiva * 100.0)
-                sub_prec = f"em {docs_com_prec} medidos ({total_textos} textos)"
+            total_docs = d["total_docs"]
+            tamanho_mb = d["tamanho_mb"]
+            if d["docs_com_prec"] > 0:
+                p_med = d["prec_media_positiva"]
+                prec_pct = p_med if p_med > 1.0 else (p_med * 100.0)
+                sub_prec = f"em {d['docs_com_prec']} docs | KIE: {d['kie_docs']} fichas"
             else:
-                precisao = float(stats.get("precisao_media", 0.0) or 0.0)
-                prec_pct = precisao if precisao > 1.0 else (precisao * 100.0)
-                sub_prec = f"{total_textos} textos extraídos"
+                p_med = d["precisao_media"]
+                prec_pct = p_med if p_med > 1.0 else (p_med * 100.0)
+                sub_prec = f"{d['total_textos']} textos | KIE: {d['kie_docs']} fichas"
 
-            # Linha 1: 4 Cards KPI
-            kpi_row = ctk.CTkFrame(self.frame_stats, fg_color="transparent")
+            resumo_prov = d["resumo_prov"]
+            total_execs = sum(v.get("total_execucoes", 0) for v in resumo_prov.values())
+            total_tokens = sum(v.get("tokens_total", 0) for v in resumo_prov.values())
+            backend_rag = "FAISS 768d" if d["faiss_disponivel"] else "NumPy 768d"
+            modo_txt = "Modo Privado (LGPD)" if d["privado"] else "Local-First + Fallback"
+
+            # Linha 1: 4 Cards KPI com faixa superior colorida
+            kpi_row = ctk.CTkFrame(scroll, fg_color="transparent")
             kpi_row.pack(fill="x", pady=(0, 10))
             for col in range(4):
-                kpi_row.grid_columnconfigure(col, weight=1)
+                kpi_row.grid_columnconfigure(col, weight=1, uniform="kpi")
 
             kpis = [
-                ("Documentos", str(total_docs), f"{tamanho_mb:.2f} MB em disco", PALETA["accent"]),
-                ("Precisão OCR", f"{prec_pct:.1f}%", sub_prec, PALETA["sucesso"] if prec_pct >= 80.0 else PALETA["atencao"]),
-                ("Base Vetorial (RAG)", str(total_chunks), "chunks indexados", PALETA["accent_violet"]),
-                ("Execuções (OCR/LLM)", str(total_execs), f"{len(resumo_prov)} provedor(es)", PALETA["texto_destaque"]),
+                ("ACERVO DOCUMENTAL", str(total_docs), f"{tamanho_mb:.2f} MB | {len(d['por_tipo'])} classes", PALETA["accent"]),
+                ("PRECISÃO OCR & KIE", f"{prec_pct:.1f}%", sub_prec, PALETA["sucesso"] if prec_pct >= 75.0 else PALETA["atencao"]),
+                ("BASE VETORIAL (RAG)", str(d["total_chunks"]), f"{backend_rag} | {d['total_textos']} textos", PALETA["accent_violet"]),
+                ("TELEMETRIA IA", str(total_execs), f"{total_tokens} tokens | {modo_txt}", PALETA["texto_destaque"]),
             ]
 
             for idx, (titulo_kpi, valor_kpi, sub_kpi, cor_kpi) in enumerate(kpis):
@@ -256,91 +454,104 @@ class StatsPanel(ctk.CTkFrame):
                     border_width=1,
                     border_color=PALETA["borda_aero"],
                 )
-                card.grid(row=0, column=idx, sticky="nsew", padx=5)
-                ctk.CTkLabel(card, text=titulo_kpi, font=("Segoe UI", 11, "bold"), text_color=PALETA["texto_secundario"]).pack(anchor="w", padx=14, pady=(10, 2))
-                ctk.CTkLabel(card, text=valor_kpi, font=("Segoe UI", 26, "bold"), text_color=cor_kpi).pack(anchor="w", padx=14)
-                ctk.CTkLabel(card, text=sub_kpi, font=("Segoe UI", 10), text_color=PALETA["texto_terciario"]).pack(anchor="w", padx=14, pady=(2, 10))
+                card.grid(row=0, column=idx, sticky="nsew", padx=4)
+                ctk.CTkFrame(card, height=3, fg_color=cor_kpi, corner_radius=2).pack(fill="x", padx=1, pady=(1, 0))
+                ctk.CTkLabel(card, text=titulo_kpi, font=("Segoe UI", 10, "bold"), text_color=PALETA["texto_secundario"]).pack(anchor="w", padx=12, pady=(8, 2))
+                ctk.CTkLabel(card, text=valor_kpi, font=("Segoe UI", 24, "bold"), text_color=cor_kpi).pack(anchor="w", padx=12)
+                ctk.CTkLabel(card, text=sub_kpi, font=("Segoe UI", 9), text_color=PALETA["texto_terciario"]).pack(anchor="w", padx=12, pady=(2, 10))
 
-            # Linha 2: 2 painéis (Tipos de Documentos | Métricas por Provedor)
-            bottom = ctk.CTkFrame(self.frame_stats, fg_color="transparent")
-            bottom.pack(fill="both", expand=True)
-            bottom.grid_rowconfigure(0, weight=1)
-            bottom.grid_columnconfigure(0, weight=1)
-            bottom.grid_columnconfigure(1, weight=2)
+            # Linha 2: Gráficos principais (Distribuição por Classe | Latência & Saúde por Provedor)
+            row2 = ctk.CTkFrame(scroll, fg_color="transparent")
+            row2.pack(fill="x", pady=(0, 10))
+            row2.grid_columnconfigure(0, weight=1, uniform="g2")
+            row2.grid_columnconfigure(1, weight=1, uniform="g2")
 
-            # Painel Esquerdo: Distribuição por tipo
-            painel_tipos = ctk.CTkFrame(
-                bottom,
-                fg_color=PALETA["console_bg"],
-                corner_radius=6,
-                border_width=1,
-                border_color=PALETA["borda_aero"],
+            cores_classes = [PALETA["accent"], PALETA["accent_violet"], PALETA["sucesso"], PALETA["texto_destaque"], PALETA["atencao"]]
+            itens_tipos: List[Tuple[str, float, str, str]] = []
+            tot_t = max(sum(d["por_tipo"].values()), 1)
+            for idx, (nome_t, qtd_t) in enumerate(sorted(d["por_tipo"].items(), key=lambda x: -x[1])[:9]):
+                pct = (qtd_t / tot_t) * 100.0
+                itens_tipos.append((str(nome_t), float(qtd_t), f"{qtd_t:>3} ({pct:4.1f}%)", cores_classes[idx % len(cores_classes)]))
+
+            g_tipos = self._criar_grafico_barras(
+                row2,
+                "Distribuição por Classe Documental",
+                itens_tipos,
+                "Nenhum documento classificado ainda.",
             )
-            painel_tipos.grid(row=0, column=0, sticky="nsew", padx=(4, 6))
-            ctk.CTkLabel(painel_tipos, text="Documentos por Tipo", font=("Segoe UI", 12, "bold"), text_color=PALETA["texto_principal"]).pack(anchor="w", padx=12, pady=(10, 6))
+            g_tipos.grid(row=0, column=0, sticky="nsew", padx=(4, 5))
 
-            por_tipo = stats.get("por_tipo", {})
-            if por_tipo:
-                linhas_tipo = "\n".join(f"  {str(t):<28} {c:>4}" for t, c in sorted(por_tipo.items(), key=lambda x: -x[1])[:16])
-            else:
-                linhas_tipo = "  Nenhum documento classificado."
-            txt_tipos = ctk.CTkTextbox(
-                painel_tipos,
-                font=("Consolas", 11),
-                fg_color=PALETA["console_bg"],
-                text_color=PALETA["texto_principal"],
-                border_width=0,
+            itens_prov: List[Tuple[str, float, str, str]] = []
+            for prov, info in sorted(resumo_prov.items(), key=lambda x: -x[1].get("total_execucoes", 0))[:9]:
+                lat_med = float(info.get("latencia_mediana_ms", 0.0) or 0.0)
+                ex = int(info.get("total_execucoes", 0) or 0)
+                fl = int(info.get("falhas", 0) or 0)
+                cor = PALETA["erro"] if fl > ex * 0.3 else (PALETA["atencao"] if fl > 0 else PALETA["sucesso"])
+                detalhe = f"{lat_med:>6.0f}ms | {ex}x" + (f" ({fl}!)" if fl else "")
+                itens_prov.append((str(prov), lat_med if lat_med > 0 else 1.0, detalhe, cor))
+
+            g_prov = self._criar_grafico_barras(
+                row2,
+                "Latência Mediana & Saúde por Provedor / Motor",
+                itens_prov,
+                "Nenhuma execução registrada ainda.\nProcesse imagens ou use o Chat IA.",
             )
-            txt_tipos.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-            txt_tipos.insert("1.0", linhas_tipo)
-            txt_tipos.configure(state="disabled")
+            g_prov.grid(row=0, column=1, sticky="nsew", padx=(5, 4))
 
-            # Painel Direito: Métricas por Provedor / Motor
-            painel_prov = ctk.CTkFrame(
-                bottom,
-                fg_color=PALETA["console_bg"],
-                corner_radius=6,
-                border_width=1,
-                border_color=PALETA["borda_aero"],
+            # Linha 3: Saúde Óptica / KIE & Latência por Etapa do Pipeline
+            row3 = ctk.CTkFrame(scroll, fg_color="transparent")
+            row3.pack(fill="x", pady=(0, 6))
+            row3.grid_columnconfigure(0, weight=1, uniform="g3")
+            row3.grid_columnconfigure(1, weight=1, uniform="g3")
+
+            faixas = d["faixas_ocr"]
+            itens_saude: List[Tuple[str, float, str, str]] = []
+            if any(faixas.values()) or d["kie_docs"] > 0:
+                itens_saude.extend([
+                    ("OCR Alta (>=80%)", float(faixas["alta"]), f"{faixas['alta']} doc(s)", PALETA["sucesso"]),
+                    ("OCR Média (60-79%)", float(faixas["media"]), f"{faixas['media']} doc(s)", PALETA["atencao"]),
+                    ("OCR Baixa (<60%)", float(faixas["baixa"]), f"{faixas['baixa']} doc(s)", PALETA["erro"]),
+                    ("KIE Validado", float(d["kie_validos"]), f"{d['kie_validos']}/{d['kie_docs']} fichas", PALETA["accent"]),
+                    ("KIE Revisão Pendente", float(d["kie_revisao"]), f"score médio {d['kie_score_medio']:.2f}", PALETA["accent_violet"]),
+                ])
+
+            g_saude = self._criar_grafico_barras(
+                row3,
+                "Qualidade Óptica & Auditoria KIE",
+                itens_saude,
+                "Processe documentos para exibir faixas de qualidade OCR/KIE.",
+                altura_min=165,
             )
-            painel_prov.grid(row=0, column=1, sticky="nsew", padx=(6, 4))
-            ctk.CTkLabel(painel_prov, text="Desempenho por Provedor / Motor", font=("Segoe UI", 12, "bold"), text_color=PALETA["texto_principal"]).pack(anchor="w", padx=12, pady=(10, 6))
+            g_saude.grid(row=0, column=0, sticky="nsew", padx=(4, 5))
 
-            if resumo_prov:
-                cab = f"{'Provedor':<18} {'Exec':>6} {'Falha':>6} {'Med(ms)':>10} {'Tokens':>9}\n" + ("-" * 54)
-                linhas_p = [cab]
-                for prov, info in resumo_prov.items():
-                    linhas_p.append(
-                        f"{prov[:18]:<18} {info.get('total_execucoes', 0):>6} "
-                        f"{info.get('falhas', 0):>6} {info.get('latencia_mediana_ms', 0.0):>10.1f} "
-                        f"{info.get('tokens_total', 0):>9}"
-                    )
-                texto_prov = "\n".join(linhas_p)
-            else:
-                texto_prov = "Nenhuma execução registrada ainda.\nProcesse um documento ou use o Chat IA para popular as métricas."
+            itens_etapas: List[Tuple[str, float, str, str]] = []
+            for etapa, cnt, lat_avg, ok_cnt in d["etapas"][:7]:
+                cor_e = PALETA["accent"] if ok_cnt == cnt else PALETA["atencao"]
+                itens_etapas.append((etapa, lat_avg if lat_avg > 0 else 1.0, f"{lat_avg:>6.0f}ms | {cnt}x", cor_e))
 
-            txt_prov = ctk.CTkTextbox(
-                painel_prov,
-                font=("Consolas", 11),
-                fg_color=PALETA["console_bg"],
-                text_color=PALETA["texto_principal"],
-                border_width=0,
+            g_etapas = self._criar_grafico_barras(
+                row3,
+                "Latência Média por Etapa do Pipeline",
+                itens_etapas,
+                "Aguardando execuções registradas na tabela 'execucoes'.",
+                altura_min=165,
             )
-            txt_prov.pack(fill="both", expand=True, padx=8, pady=(0, 8))
-            txt_prov.insert("1.0", texto_prov)
-            txt_prov.configure(state="disabled")
+            g_etapas.grid(row=0, column=1, sticky="nsew", padx=(5, 4))
+
+            self._dirty = False
 
         except Exception as e:
-            label_erro = ctk.CTkLabel(
+            ctk.CTkLabel(
                 self.frame_stats,
                 text=f"Erro ao carregar: {str(e)[:80]}",
                 text_color=PALETA["erro"],
-                font=("Segoe UI", 9)
-            )
-            label_erro.pack(pady=10)
+                font=("Segoe UI", 9),
+            ).pack(pady=10)
     
-    def refresh(self) -> None:
-        """Atualiza painel de estatísticas."""
+    def refresh(self, force: bool = False) -> None:
+        """Atualiza painel de estatísticas somente se houver alteração ou força explícita."""
+        if not force and not getattr(self, "_dirty", True):
+            return
         self.atualizar_stats()
 
     def _reclassificar_base(self) -> None:
@@ -355,6 +566,7 @@ class StatsPanel(ctk.CTkFrame):
             res_dir = os.path.join(raiz, "resultados", "textos_extraidos")
             gerenciador = GerenciadorDocumentos(resultados_dir=res_dir, db_path=db_path)
             res = gerenciador.reclassificar_todos(usar_ia_local=False)
+            self._dirty = True
             self.atualizar_stats()
             messagebox.showinfo(
                 "Reclassificação Concluída",
@@ -467,6 +679,7 @@ class StatsPanel(ctk.CTkFrame):
                 limpar_chat=True,
                 limpar_indice_rag=True,
             )
+            self._dirty = True
             self.atualizar_stats()
             total_docs = removidos.get("documentos", 0)
             total_chunks = removidos.get("chunks", 0)

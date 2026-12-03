@@ -1,34 +1,33 @@
 """
-OCR Documentos - Sistema de Processamento de Documentos com IA
+OCR Documentos - Sistema de Processamento de Documentos com IA Local-First.
 
 Módulos principais:
-- ocr_funcoes: Processamento OCR com Tesseract
+- preprocessamento / ocr_funcoes / ocr_engines: Pré-análise óptica, OCR multi-motor e auto-rotação
+- verificacao: Avaliação determinística de integridade e revisão fiel assistida por IA
+- document_classifier / kie / duplicidade: Classificação multiclasse, extração estruturada e auditoria
+- rag / chunker / embeddings / vectorstore: Indexação e busca híbrida (vetorial 768d + lexical/fuzzy)
+- llm_router / metricas / db_metricas: Roteador local-first com Modo Privado LGPD e telemetria
 - gui_ocr: Interface gráfica CustomTkinter
-- history: Gerenciamento de histórico/metadados
-- ai_deepseek: Integração DeepSeek (tradução/LLM)
-- pdf_tools: Extração e tradução de PDFs
-- database: Schema SQLite para armazenamento persistente
 """
 
-__version__ = "1.0.0"
-__author__ = "Marcus - Estágio"
+__version__ = "1.4.0"
+__author__ = "Marcus - UNEMAT"
 
-# Imports de conveniência
 try:
-    from codigo.ocr_funcoes import processar_imagem, listar_imagens, criar_imagem_teste
-    from cdigo.history import GerenciadorDocumentos, exportar_para_csv
-    from cdigo.config import load_config, save_config
-    from cdigo.ai_deepseek import run_completion, translate_with_deepseek
-    from cdigo.pdf_tools import extract_pdf_text, process_pdf
+    from .ocr_funcoes import processar_imagem, listar_imagens, criar_imagem_teste
+    from .history import GerenciadorDocumentos, exportar_para_csv
+    from .config import load_config, save_config
+    from .ai_deepseek import run_completion, translate_with_deepseek
+    from .pdf_tools import extract_pdf_text, process_pdf
 except ImportError:
     pass
 
 __all__ = [
-    'processar_imagem',
-    'listar_imagens',
-    'GerenciadorDocumentos',
-    'load_config',
-    'run_completion',
-    'translate_with_deepseek',
-    'process_pdf',
+    "processar_imagem",
+    "listar_imagens",
+    "GerenciadorDocumentos",
+    "load_config",
+    "run_completion",
+    "translate_with_deepseek",
+    "process_pdf",
 ]

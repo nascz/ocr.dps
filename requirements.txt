@@ -1,0 +1,15 @@
+customtkinter>=5.2.0
+pytesseract>=0.3.10
+Pillow>=10.0.0
+opencv-python>=4.8.0
+numpy>=1.24.0
+pymupdf>=1.24.0
+pypdf>=4.0.0
+deep-translator>=1.11.0
+openai>=1.30.0
+httpx>=0.25.0
+requests>=2.31.0
+jiwer>=3.0.0
+sentence-transformers>=3.0
+faiss-cpu>=1.8
+

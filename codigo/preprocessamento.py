@@ -16,11 +16,15 @@ from PIL import Image, ImageOps
 
 # ---------------------------------------------------------------- constantes
 # Ajustar conforme necessário para fotos reais de celular.
-ALTURA_DETECCAO: int = 800       # altura usada apenas para localizar a folha
-LADO_LONGO_ALVO: int = 3000      # ~300 DPI em folha A4
-LIMITE_DESKEW: float = 10.0      # graus máximos de inclinação a corrigir
-PASSO_DESKEW: float = 0.5        # resolução angular da busca de inclinação
-FRACAO_AREA_MINIMA: float = 0.20 # fração mínima da área total para aceitar contorno
+ALTURA_DETECCAO: int = 800          # altura usada apenas para localizar a folha
+LADO_LONGO_ALVO: int = 3000         # ~300 DPI em folha A4
+LADO_LONGO_TEXTURIZADO: int = 2200  # evita amplificar artefato JPEG em CNH/RG
+LADO_LONGO_MAXIMO: int = 2600       # teto para fotos 12MP+ (velocidade e nitidez)
+MIN_CONFIANCA_OSD: float = 3.0      # evita girar documento se OSD estiver em dúvida
+LIMITE_DESKEW: float = 10.0         # graus máximos de inclinação a corrigir
+PASSO_DESKEW: float = 0.5           # resolução angular da busca de inclinação
+FRACAO_AREA_MINIMA: float = 0.20    # fração mínima da área total para aceitar contorno
+FRACAO_AREA_MAXIMA: float = 0.88    # ignora contorno que coincide com a borda da foto
 
 
 # ---------------------------------------------------------------- utilidades
@@ -113,15 +117,32 @@ def binarizar_adaptativo_suave(cinza: np.ndarray) -> np.ndarray:
     )
 
 
+def extrair_canal_maximo(bgr: np.ndarray) -> np.ndarray:
+    """Extrai o máximo entre canais RGB para suprimir fundo colorido/guilhoche (RG/CNH)."""
+    if bgr.ndim == 2:
+        return bgr
+    return np.max(bgr, axis=2)
+
+
+def suavizar_bilateral_clahe(cinza: np.ndarray) -> np.ndarray:
+    """Suaviza microtextura preservando bordas das letras com CLAHE moderado."""
+    suave = cv2.bilateralFilter(cinza, 7, 45, 45)
+    clahe = cv2.createCLAHE(clipLimit=1.5, tileGridSize=(8, 8))
+    return clahe.apply(suave)
+
+
 # ------------------------------------------------- 1) detectar a folha (cantos)
 def _quadrilatero(binaria: np.ndarray, area_total: int) -> Optional[np.ndarray]:
-    """Procura o maior quadrilátero convexo na imagem binária."""
+    """Procura o maior quadrilátero convexo útil na imagem binária."""
     contornos, _ = cv2.findContours(
         binaria, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
     )
     for c in sorted(contornos, key=cv2.contourArea, reverse=True)[:8]:
-        if cv2.contourArea(c) < FRACAO_AREA_MINIMA * area_total:
+        area_c = cv2.contourArea(c)
+        if area_c < FRACAO_AREA_MINIMA * area_total:
             break
+        if area_c >= FRACAO_AREA_MAXIMA * area_total:
+            continue
         aprox = cv2.approxPolyDP(c, 0.02 * cv2.arcLength(c, True), True)
         if len(aprox) == 4 and cv2.isContourConvex(aprox):
             return _ordenar_pontos(aprox)
@@ -187,10 +208,15 @@ def corrigir_perspectiva(bgr: np.ndarray, quad: np.ndarray) -> np.ndarray:
 
 # --------------------------------------------------------------- 3) escala
 def escalar_para_ocr(
-    img: np.ndarray, lado_longo: int = LADO_LONGO_ALVO
+    img: np.ndarray,
+    lado_longo: int = LADO_LONGO_ALVO,
+    max_lado: int = LADO_LONGO_MAXIMO,
 ) -> np.ndarray:
-    """Amplia imagens pequenas para atingir ~300 DPI (lado maior ≈ 3000 px)."""
+    """Ajusta resolução da imagem para OCR (~2200-2600px em fotos gigantes ou ~3000px A4)."""
     atual = max(img.shape[:2])
+    if max_lado and atual > max_lado:
+        f = max_lado / float(atual)
+        return cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_AREA)
     if atual >= lado_longo * 0.8:
         return img
     f = lado_longo / float(atual)
@@ -288,12 +314,23 @@ def avaliar_plausibilidade_orientacao(texto: str, conf_media: float = 0.0) -> Di
     }
 
 
-def corrigir_rotacao_osd(cinza: np.ndarray) -> Tuple[np.ndarray, int]:
-    """Usa o OSD do Tesseract para detectar rotação de 90/180/270°.
+def rotacionar_90_multiplo(img: np.ndarray, rot: int) -> np.ndarray:
+    """Rotaciona imagem NumPy em múltiplos horários de 90 graus."""
+    mapa = {
+        90: cv2.ROTATE_90_CLOCKWISE,
+        180: cv2.ROTATE_180,
+        270: cv2.ROTATE_90_COUNTERCLOCKWISE,
+    }
+    if rot in mapa:
+        return cv2.rotate(img, mapa[rot])
+    return img
 
-    O campo 'Rotate: N' indica quantos graus no sentido horário
-    são necessários para endireitar a página.
-    """
+
+def corrigir_rotacao_osd(
+    cinza: np.ndarray,
+    min_confianca: float = MIN_CONFIANCA_OSD,
+) -> Tuple[np.ndarray, int]:
+    """Usa o OSD do Tesseract para detectar rotação de 90/180/270° apenas quando confiável."""
     try:
         import pytesseract
         h, w = cinza.shape[:2]
@@ -305,18 +342,14 @@ def corrigir_rotacao_osd(cinza: np.ndarray) -> Tuple[np.ndarray, int]:
             amostra = cinza
 
         osd = pytesseract.image_to_osd(
-            amostra, output_type=pytesseract.Output.DICT
+            amostra, output_type=pytesseract.Output.DICT, timeout=8
         )
-        rot = int(osd.get("rotate", 0))
-        mapa = {
-            90: cv2.ROTATE_90_CLOCKWISE,
-            180: cv2.ROTATE_180,
-            270: cv2.ROTATE_90_COUNTERCLOCKWISE,
-        }
-        if rot in mapa:
-            return cv2.rotate(cinza, mapa[rot]), rot
+        rot = int(osd.get("rotate", 0) or 0)
+        ori_conf = float(osd.get("orientation_conf", 0.0) or 0.0)
+        if rot in (90, 180, 270) and ori_conf >= float(min_confianca):
+            return rotacionar_90_multiplo(cinza, rot), rot
     except Exception:
-        pass  # pouco texto, osd.traineddata ausente, etc.
+        pass  # pouco texto, osd.traineddata ausente ou baixa confiança OSD
     return cinza, 0
 
 
@@ -435,22 +468,26 @@ def preprocessar_para_ocr(
     etapas["03_perspectiva"] = bgr
     tempos_etapas["perspectiva"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
-    # 3. Escalar para ~300 DPI
+    # 3. Escalar de forma adaptativa ao perfil
     t_passo = time.perf_counter()
-    bgr = escalar_para_ocr(bgr)
+    alvo_escala = LADO_LONGO_TEXTURIZADO if pre_analise.get("perfil") == "documento_texturizado" else LADO_LONGO_ALVO
+    bgr = escalar_para_ocr(bgr, lado_longo=alvo_escala, max_lado=LADO_LONGO_MAXIMO)
     tempos_etapas["escala"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
     # 4. Converter para cinza e normalizar iluminação conforme pré-análise
     t_passo = time.perf_counter()
     cinza = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    if pre_analise.get("perfil") == "baixa_nitidez":
+    if pre_analise.get("perfil") == "baixa_nitidez" or float(pre_analise.get("nitidez", 999.0)) < 95.0:
         cinza = realcar_nitidez_suave(cinza)
     norm = normalizar_iluminacao(cinza)
     tempos_etapas["iluminacao"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
-    # 5. Corrigir rotação de 90/180/270
+    # 5. Corrigir rotação de 90/180/270 somente quando OSD tiver confiança suficiente
     t_passo = time.perf_counter()
     norm, rot = corrigir_rotacao_osd(norm)
+    if rot in (90, 180, 270):
+        bgr = rotacionar_90_multiplo(bgr, rot)
+        cinza = rotacionar_90_multiplo(cinza, rot)
     info["rotacao_osd"] = rot
     tempo_osd = round((time.perf_counter() - t_passo) * 1000, 1)
     tempos_etapas["osd"] = tempo_osd
@@ -461,18 +498,27 @@ def preprocessar_para_ocr(
     angulo = estimar_inclinacao(binarizar(norm))
     info["angulo_deskew"] = angulo
     norm = girar(norm, angulo)
+    if abs(angulo) >= 0.1:
+        cinza = girar(cinza, angulo)
+        bgr = girar(bgr, angulo, preenchimento=(255, 255, 255))
     etapas["04_normalizada"] = norm
     tempos_etapas["deskew"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
-    # 7. Binarizar (Otsu + Adaptativa suave se documento texturizado/sombra)
+    # 7. Binarizar e gerar candidatos alternativos sem lavagem cv2.divide para fundos texturizados
     t_passo = time.perf_counter()
     binaria = binarizar(norm)
     etapas["05_binaria"] = binaria
     adaptativa_pil = None
+    max_rgb_pil = None
+    bilateral_clahe_pil = None
     if pre_analise.get("perfil") in ("documento_texturizado", "foto_sombra"):
         adapt_np = binarizar_adaptativo_suave(norm)
         etapas["06_adaptativa"] = adapt_np
         adaptativa_pil = _para_pil(adapt_np)
+        max_rgb_pil = _para_pil(extrair_canal_maximo(bgr))
+        bilateral_clahe_pil = _para_pil(suavizar_bilateral_clahe(cinza))
+    else:
+        max_rgb_pil = _para_pil(extrair_canal_maximo(bgr))
     tempos_etapas["binarizacao"] = round((time.perf_counter() - t_passo) * 1000, 1)
 
     info["tempo_ms"] = round((time.perf_counter() - t0) * 1000, 1)
@@ -492,5 +538,8 @@ def preprocessar_para_ocr(
         "cinza_normalizada": _para_pil(norm),
         "binaria": _para_pil(binaria),
         "adaptativa": adaptativa_pil,
+        "max_rgb": max_rgb_pil,
+        "bilateral_clahe": bilateral_clahe_pil,
+        "rgb_original": _para_pil(bgr),
         "info": info,
     }

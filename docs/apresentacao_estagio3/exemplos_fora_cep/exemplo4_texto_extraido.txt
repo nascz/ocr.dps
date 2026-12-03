@@ -1,0 +1,33 @@
+SERVIÇO NOTARIAL E REGISTRAL FICTÍCIO (SIMULAÇÃO)
+LIVRO SIMULADO DE REGISTROS ANTIGOS - LIV. 12-B FLS. 042
+
+AVISO ÉTICO: REGISTRO 100% SINTÉTICO (FORA DO CEP / LGPD)
+
+Não é documento real de cemitério. Zero dados pessoais reais.
+
+COMARCA SIMULADA: MUNICIPIO MODELO | TERMO N.: 0842/1954
+
+DATA DO REGISTRO SIMULADO: 14 DE NOVEMBRO DE 1954
+
+IDENTIFICAÇÃO FICTÍCIA DO DOCUMENTO:
+
+Titular Simulado: REGISTRO MODELO DE TESTE TECNICO
+
+Código Institucional Ficticio: REG-1954-MOD-9042
+
+Condi¢ao do Suporte Fisico: Papel amarelado com sombra lateral,
+
+baixa nitidez tipografica e inclinacao de captura manual.
+
+PARECER TECNICO DE PRESERVACAO DIGITAL:
+O pré-processamento por homografia, CLAHE e binarizacao
+adaptativa visa recuperar caracteres apagados em acervos
+
+historicos antigos mantendo processamento 100% local e seguro.
+
+RESPONSAVEL TECNICO: ARQUIVO ACADEMICO SIMULADO - UNEMAT
+
+AMOSTRA SINTETICA
+
+FORA DO CEP / LGPD
+USO DIDATICO - 2026

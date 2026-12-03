@@ -1,20 +1,23 @@
-# main.py - Interface CLI para OCR_Documentos
-"""
-Interface de linha de comando para processamento OCR.
+"""Interface de linha de comando para processamento OCR.
+
 Use `python gui_ocr.py` para a interface gráfica (recomendado).
 """
-import pytesseract
-import os
 import csv
+import os
 from datetime import datetime
+
+import pytesseract
 
 # Configurar Tesseract
 from .tesseract_config import apply_to_environment
-apply_to_environment()
+from .history import (
+    GerenciadorDocumentos, exportar_para_csv, gerar_relatorio_estatisticas, menu_avancado
+)
+from .ocr_funcoes import (
+    criar_imagem_teste, listar_imagens, processar_imagem
+)
 
-# Imports do package
-from .ocr_funcoes import processar_imagem, criar_imagem_teste, listar_imagens
-from .history import GerenciadorDocumentos, exportar_para_csv, gerar_relatorio_estatisticas, menu_avancado
+apply_to_environment()
 
 
 def gerar_relatorio_estatisticas(gerenciador):

@@ -1,12 +1,10 @@
-"""
-Seletor moderno de documentos e imagens com busca instantânea, rolagem suave nativa
-e indicadores de formato/tamanho. Sem emojis.
-"""
+"""Seletor leve e responsivo de documentos (tk.Listbox nativo, zero lag no redimensionamento)."""
 import os
 import subprocess
 import sys
-import customtkinter as ctk
+import tkinter as tk
 from tkinter import messagebox
+import customtkinter as ctk
 
 try:
     from .ocr_funcoes import listar_imagens
@@ -23,6 +21,7 @@ class ImageSelector(ctk.CTkFrame):
         self.on_select_change = on_select_change
         self.imagens_selecionadas = set()
         self.imagens_lista = []
+        self._visiveis_lista = []
         self._item_widgets = {}
 
         # 1. Header com título e contador
@@ -62,17 +61,36 @@ class ImageSelector(ctk.CTkFrame):
         self.entry_filtro.pack(fill="x", pady=(0, 6))
         self.entry_filtro.bind("<KeyRelease>", lambda e: self._renderizar_lista())
 
-        # 3. Lista rolável nativa do CustomTkinter (largura total + scroll do mouse)
-        self.scrollable_frame = ctk.CTkScrollableFrame(
+        # 3. Lista nativa leve (1 único widget vs centenas de canvas arredondados -> drag/resize fluido)
+        list_container = ctk.CTkFrame(
             self,
             fg_color=PALETA["console_bg"],
             corner_radius=6,
             border_color=PALETA["borda_aero"],
             border_width=1,
-            scrollbar_button_color=PALETA["botao_secundario"],
-            scrollbar_button_hover_color=PALETA["borda_aero"],
         )
-        self.scrollable_frame.pack(fill="both", expand=True, pady=(0, 8))
+        list_container.pack(fill="both", expand=True, pady=(0, 8))
+
+        self.listbox = tk.Listbox(
+            list_container,
+            selectmode=tk.MULTIPLE,
+            exportselection=False,
+            font=("Consolas", 9),
+            bg=PALETA["console_bg"],
+            fg=PALETA["texto_principal"],
+            selectbackground=PALETA["botao_primario"],
+            selectforeground=PALETA["texto_branco"],
+            activestyle="none",
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+        )
+        scroll = ctk.CTkScrollbar(list_container, command=self.listbox.yview)
+        self.listbox.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y", padx=(0, 3), pady=4)
+        self.listbox.pack(side="left", fill="both", expand=True, padx=(6, 2), pady=4)
+
+        self.listbox.bind("<<ListboxSelect>>", self._on_listbox_select)
 
         # 4. Botões de Ação Superiores
         btn_frame = ctk.CTkFrame(self, fg_color="transparent")
@@ -141,10 +159,14 @@ class ImageSelector(ctk.CTkFrame):
         self.refresh()
 
     def refresh(self):
-        self.imagens_lista = listar_imagens(self.imagens_dir)
-        # Remover da seleção itens que não existem mais
-        existentes = set(self.imagens_lista)
-        self.imagens_selecionadas.intersection_update(existentes)
+        """Atualiza lista de arquivos mantendo seleções válidas."""
+        try:
+            self.imagens_lista = listar_imagens(self.imagens_dir)
+        except Exception as e:
+            print(f"Erro ao listar arquivos: {e}")
+            self.imagens_lista = []
+
+        self.imagens_selecionadas = self.imagens_selecionadas.intersection(set(self.imagens_lista))
         self._renderizar_lista()
         self._update_count()
         self._notify_change()
@@ -154,26 +176,6 @@ class ImageSelector(ctk.CTkFrame):
         if not termo:
             return list(self.imagens_lista)
         return [img for img in self.imagens_lista if termo in img.lower()]
-
-    def _renderizar_lista(self):
-        for w in self.scrollable_frame.winfo_children():
-            w.destroy()
-        self._item_widgets.clear()
-
-        filtrados = self._arquivos_filtrados()
-        if not filtrados:
-            msg = "Nenhum arquivo corresponde ao filtro." if self.imagens_lista else "Nenhuma imagem ou PDF na pasta."
-            label = ctk.CTkLabel(
-                self.scrollable_frame,
-                text=msg,
-                font=("Segoe UI", 10),
-                text_color=PALETA["texto_secundario"],
-            )
-            label.pack(pady=28)
-            return
-
-        for img in filtrados:
-            self._create_item(img)
 
     def _formatar_tamanho(self, nome_arquivo: str) -> str:
         try:
@@ -185,64 +187,51 @@ class ImageSelector(ctk.CTkFrame):
         except Exception:
             return ""
 
-    def _create_item(self, imagem: str):
-        selecionada = imagem in self.imagens_selecionadas
-        ext = os.path.splitext(imagem)[1].lower()
-        tag_fmt = "[PDF]" if ext == ".pdf" else "[IMG]"
-        tam_str = self._formatar_tamanho(imagem)
+    def _renderizar_lista(self):
+        self._visiveis_lista = self._arquivos_filtrados()
+        self.listbox.configure(state=tk.NORMAL)
+        self.listbox.delete(0, tk.END)
 
-        item_frame = ctk.CTkFrame(
-            self.scrollable_frame,
-            fg_color=PALETA["fundo_container"] if selecionada else "transparent",
-            corner_radius=5,
-            border_width=1 if selecionada else 0,
-            border_color=PALETA["accent"] if selecionada else PALETA["borda_aero"],
-        )
-        item_frame.pack(fill="x", padx=2, pady=2)
+        if not self._visiveis_lista:
+            msg = "Nenhum arquivo corresponde ao filtro." if self.imagens_lista else "Nenhuma imagem ou PDF na pasta."
+            self.listbox.insert(tk.END, msg)
+            self.listbox.configure(state=tk.DISABLED)
+            return
 
-        nome_curto = imagem if len(imagem) <= 32 else (imagem[:29] + "...")
-        texto_item = f"{tag_fmt} {nome_curto}"
-        if tam_str:
-            texto_item = f"{texto_item}  ({tam_str})"
-
-        btn = ctk.CTkButton(
-            item_frame,
-            text=texto_item,
-            font=("Consolas", 9),
-            fg_color="transparent",
-            hover_color=PALETA["fundo_claro"],
-            text_color=PALETA["accent"] if selecionada else PALETA["texto_principal"],
-            anchor="w",
-            height=28,
-            corner_radius=4,
-        )
-
-        def toggle(img=imagem, frame=item_frame, b=btn):
+        for idx, img in enumerate(self._visiveis_lista):
+            ext = os.path.splitext(img)[1].lower()
+            tag_fmt = "[PDF]" if ext == ".pdf" else "[IMG]"
+            tam_str = self._formatar_tamanho(img)
+            nome_curto = img if len(img) <= 34 else (img[:31] + "...")
+            linha = f" {tag_fmt} {nome_curto}" + (f"  ({tam_str})" if tam_str else "")
+            self.listbox.insert(tk.END, linha)
             if img in self.imagens_selecionadas:
-                self.imagens_selecionadas.remove(img)
-                frame.configure(fg_color="transparent", border_width=0)
-                b.configure(text_color=PALETA["texto_principal"])
-            else:
-                self.imagens_selecionadas.add(img)
-                frame.configure(fg_color=PALETA["fundo_container"], border_color=PALETA["accent"], border_width=1)
-                b.configure(text_color=PALETA["accent"])
-            self._update_count()
-            self._notify_change()
+                self.listbox.selection_set(idx)
 
-        btn.configure(command=toggle)
-        btn.pack(fill="both", expand=True, padx=2, pady=1)
-        self._item_widgets[imagem] = (item_frame, btn)
+    def _on_listbox_select(self, _event=None):
+        if not self._visiveis_lista:
+            return
+        sel_indices = set(self.listbox.curselection())
+        # Atualizar apenas os itens visíveis sem apagar seleções ocultas por filtro
+        for idx, img in enumerate(self._visiveis_lista):
+            if idx in sel_indices:
+                self.imagens_selecionadas.add(img)
+            else:
+                self.imagens_selecionadas.discard(img)
+        self._update_count()
+        self._notify_change()
 
     def select_all(self):
         visiveis = self._arquivos_filtrados()
         self.imagens_selecionadas.update(visiveis)
-        self._renderizar_lista()
+        if self._visiveis_lista:
+            self.listbox.selection_set(0, tk.END)
         self._update_count()
         self._notify_change()
 
     def clear_selection(self):
         self.imagens_selecionadas.clear()
-        self._renderizar_lista()
+        self.listbox.selection_clear(0, tk.END)
         self._update_count()
         self._notify_change()
 

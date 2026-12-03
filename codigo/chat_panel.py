@@ -5,25 +5,32 @@ Classes:
   ChatPanel: Interface de chat integrada na GUI
 """
 
+import re
 import threading
 import customtkinter as ctk
-from tkinter import scrolledtext, messagebox
+from tkinter import messagebox
 
 from .memory import ConversaAI
-from .llm_router import completar
-from .theme import PALETA
+from .llm_router import (
+    completar,
+    definir_modelo_ollama,
+    iniciar_servico_ollama,
+    listar_modelos_ollama,
+)
+from .theme import DarkScrolledText, PALETA
 
 
 class ChatPanel(ctk.CTkFrame):
-    """Painel de chat com memória de conversa."""
+    """Painel de chat com memória de conversa e seleção de modelos Ollama."""
     
-    def __init__(self, parent, sessao_id: str = "default", **kwargs):
+    def __init__(self, parent, sessao_id: str = "default", on_status_change=None, **kwargs):
         """
         Inicializa painel de chat.
         
         Args:
             parent: Frame pai
             sessao_id: ID da sessão de conversa
+            on_status_change: Callback opcional ao ligar Ollama ou alterar modelo
         """
         kwargs.setdefault("fg_color", PALETA["card_bg"])
         kwargs.setdefault("corner_radius", 6)
@@ -32,26 +39,84 @@ class ChatPanel(ctk.CTkFrame):
         super().__init__(parent, **kwargs)
         self.sessao_id = sessao_id
         self.conversa = ConversaAI(sessao_id)
+        self.on_status_change = on_status_change
         self.processando = False
+        self._modelos_ollama = []
         
-        # Título
+        # Cabeçalho + Seletor de modelos instalados no Ollama
+        top_bar = ctk.CTkFrame(self, fg_color="transparent")
+        top_bar.pack(fill="x", padx=10, pady=(10, 6))
+
         titulo = ctk.CTkLabel(
-            self,
-            text="Chat com IA",
+            top_bar,
+            text="Chat com IA (RAG + KIE)",
             font=("Segoe UI", 12, "bold"),
             text_color=PALETA["accent"]
         )
-        titulo.pack(anchor="w", padx=10, pady=(10, 6))
+        titulo.pack(side="left")
+
+        self.btn_ligar_ollama = ctk.CTkButton(
+            top_bar,
+            text="Ligar Ollama",
+            font=("Segoe UI", 9, "bold"),
+            fg_color=PALETA["botao_cyan"],
+            hover_color=PALETA["botao_cyan_hover"],
+            text_color=PALETA["texto_branco"],
+            corner_radius=5,
+            command=self._acao_ligar_ollama,
+            width=92,
+            height=26,
+        )
+
+        self.btn_refresh_modelos = ctk.CTkButton(
+            top_bar,
+            text="↻",
+            font=("Segoe UI", 11, "bold"),
+            fg_color=PALETA["botao_secundario"],
+            hover_color=PALETA["borda_aero"],
+            text_color=PALETA["texto_principal"],
+            border_width=1,
+            border_color=PALETA["borda_aero"],
+            corner_radius=5,
+            command=self._atualizar_modelos_ollama_async,
+            width=28,
+            height=26,
+        )
+        self.btn_refresh_modelos.pack(side="right", padx=(4, 0))
+
+        self.modelo_ollama_menu = ctk.CTkOptionMenu(
+            top_bar,
+            values=["verificando..."],
+            command=self._ao_trocar_modelo_ollama,
+            font=("Consolas", 9),
+            fg_color=PALETA["botao_secundario"],
+            button_color=PALETA["borda_aero"],
+            button_hover_color=PALETA["botao_primario"],
+            dropdown_fg_color=PALETA["fundo_escuro"],
+            dropdown_text_color=PALETA["texto_principal"],
+            width=165,
+            height=26,
+            corner_radius=5,
+        )
+        self.modelo_ollama_menu.pack(side="right", padx=(6, 0))
+
+        ctk.CTkLabel(
+            top_bar,
+            text="Modelo Ollama:",
+            font=("Segoe UI", 9),
+            text_color=PALETA["texto_secundario"],
+        ).pack(side="right", padx=(8, 4))
+
+        self._atualizar_modelos_ollama_async()
         
         # Histórico de mensagens
-        self.texto_historico = scrolledtext.ScrolledText(
+        self.texto_historico = DarkScrolledText(
             self,
             font=("Consolas", 10),
             height=12,
             bg=PALETA["console_bg"],
             fg=PALETA["texto_principal"],
             insertbackground=PALETA["accent"],
-            relief="flat",
             highlightthickness=1,
             highlightbackground=PALETA["borda_aero"],
             highlightcolor=PALETA["borda_ativa"],
@@ -127,6 +192,87 @@ class ChatPanel(ctk.CTkFrame):
         
         # Carregar histórico inicial
         self._carregar_historico()
+
+    def _atualizar_modelos_ollama_async(self) -> None:
+        """Consulta modelos instalados no Ollama em thread sem bloquear a GUI."""
+        def _worker():
+            modelos = listar_modelos_ollama(incluir_embeddings=False)
+            nomes = [m["nome"] for m in modelos]
+            try:
+                from .config import get_config_value
+                atual = str(get_config_value("ollama_model") or "").strip()
+            except Exception:
+                atual = ""
+
+            def _apply():
+                try:
+                    self._modelos_ollama = nomes
+                    if nomes:
+                        self.modelo_ollama_menu.configure(values=nomes, state="normal")
+                        escolhido = atual if atual in nomes else nomes[0]
+                        self.modelo_ollama_menu.set(escolhido)
+                        if not atual:
+                            definir_modelo_ollama(modelo_chat=escolhido)
+                        self.btn_ligar_ollama.pack_forget()
+                    else:
+                        self.modelo_ollama_menu.configure(values=["Ollama offline"], state="disabled")
+                        self.modelo_ollama_menu.set("Ollama offline")
+                        self.btn_ligar_ollama.pack(side="right", padx=(6, 0))
+                    if callable(self.on_status_change):
+                        self.on_status_change()
+                except Exception:
+                    pass
+
+            try:
+                self.after(0, _apply)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _ao_trocar_modelo_ollama(self, escolha: str) -> None:
+        if not escolha or escolha in ("verificando...", "Ollama offline"):
+            return
+        definir_modelo_ollama(modelo_chat=escolha)
+        self._inserir_msg_ui("Sistema: ", "user", f"Modelo Ollama alterado para '{escolha}'.")
+        if callable(self.on_status_change):
+            self.on_status_change()
+
+    def _acao_ligar_ollama(self) -> None:
+        self.btn_ligar_ollama.configure(state="disabled", text="Ligando...")
+
+        def _worker():
+            ok, msg = iniciar_servico_ollama(esperar_s=6.0)
+
+            def _done():
+                try:
+                    self.btn_ligar_ollama.configure(state="normal", text="Ligar Ollama")
+                    self._inserir_msg_ui("Sistema: ", "assistant" if ok else "user", msg)
+                    self._atualizar_modelos_ollama_async()
+                except Exception:
+                    pass
+
+            try:
+                self.after(0, _done)
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _inserir_msg_ui(self, prefixo: str, tag: str, corpo: str) -> None:
+        """Insere mensagem com segurança exclusivamente na thread principal da GUI."""
+        self.texto_historico.config(state="normal")
+        self.texto_historico.insert("end", prefixo, tag)
+        self.texto_historico.insert("end", f"{corpo}\n\n")
+        self.texto_historico.config(state="disabled")
+        self.texto_historico.see("end")
+
+    def _finalizar_processamento_ui(self) -> None:
+        self.processando = False
+        try:
+            self.btn_enviar.configure(state="normal")
+        except Exception:
+            pass
     
     def _carregar_historico(self) -> None:
         """Carrega histórico da conversa."""
@@ -151,7 +297,7 @@ class ChatPanel(ctk.CTkFrame):
     
     def _enviar_mensagem(self) -> None:
         """Envia mensagem para a IA."""
-        mensagem = self.entrada_msg.get().strip()
+        mensagem = re.sub(r"^\s*voc[eê]\s*:\s*", "", self.entrada_msg.get() or "", flags=re.IGNORECASE).strip()
         
         if not mensagem:
             messagebox.showwarning("Aviso", "Digite uma mensagem!")
@@ -183,7 +329,7 @@ class ChatPanel(ctk.CTkFrame):
         thread.start()
     
     def _processar_resposta(self) -> None:
-        """Processa resposta da IA consultando o RAG vetorial e o banco de documentos."""
+        """Processa resposta da IA consultando o RAG vetorial/KIE e o banco de documentos."""
         try:
             historico = self.conversa.obter_historico(ultimas_n=10)
             ultima_pergunta = ""
@@ -197,43 +343,48 @@ class ChatPanel(ctk.CTkFrame):
             casual = False
             try:
                 from .rag import responder, eh_conversa_casual
-                casual = eh_conversa_casual(ultima_pergunta)
+                casual = eh_conversa_casual(ultima_pergunta) and len(historico) <= 1
                 if not casual:
                     resp_rag = responder(
                         pergunta=ultima_pergunta,
                         historico=historico[:-1] if len(historico) > 1 else [],
                         k=5,
                     )
-            except Exception:
+            except Exception as ex_rag:
+                import logging
+                logging.getLogger(__name__).warning("Falha no pipeline RAG do chat: %s", ex_rag)
                 resp_rag = None
 
             if resp_rag and resp_rag.fontes and resp_rag.texto:
-                self.texto_historico.config(state="normal")
-                self.texto_historico.insert("end", f"IA ({resp_rag.provedor} | RAG): ", "assistant")
-                self.texto_historico.insert("end", f"{resp_rag.texto}\n\n")
-                self.texto_historico.config(state="disabled")
-                self.texto_historico.see("end")
                 self.conversa.adicionar_mensagem(resp_rag.texto, role="assistant")
+                prov_lbl = f"{resp_rag.provedor} | {resp_rag.modelo}" if getattr(resp_rag, "modelo", "") else resp_rag.provedor
+                self.after(
+                    0,
+                    lambda p=prov_lbl, t=resp_rag.texto: self._inserir_msg_ui(f"IA ({p} | RAG): ", "assistant", t),
+                )
                 return
 
             # 2. Conversa casual ou busca sem trechos correspondentes
             info_base = ""
+            catalogo_txt = ""
             try:
                 from .database import Database
+                from .rag import _obter_catalogo_documentos
                 st = Database().obter_estatisticas()
                 info_base = f" Há atualmente {st.get('total_documentos', 0)} documentos indexados para consulta."
+                catalogo_txt = _obter_catalogo_documentos(limite=30)
             except Exception:
                 pass
 
             system_msg = (
                 "Você é o assistente do Sistema OCR de Documentos (UNEMAT)."
                 f"{info_base} "
-                "Responda de forma cordial, objetiva e direta. "
-                "Se o usuário estiver apenas cumprimentando, cumprimente de volta e diga que ele pode pesquisar "
-                "por nomes de pessoas, termos do texto ou nome do arquivo (ex.: 20260810_082038). "
-                "Se ele pediu dados de um documento que a busca não encontrou, avise que nenhum trecho correspondeu "
-                "e peça palavras-chave ou o nome do arquivo."
+                "Responda de forma cordial, objetiva e direta baseando-se apenas nos fatos abaixo. "
+                "Se o usuário estiver cumprimentando, cumprimente e informe os documentos disponíveis no acervo. "
+                "Se ele perguntar sobre um documento específico cujo conteúdo completo não foi recuperado, cite o arquivo mais próximo do catálogo ou peça palavras-chave."
             )
+            if catalogo_txt:
+                system_msg += f"\n\n{catalogo_txt}"
 
             messages = [
                 {"role": msg.get("role", "user"), "content": msg.get("content", "")}
@@ -246,38 +397,31 @@ class ChatPanel(ctk.CTkFrame):
                 sensivel=True,
                 etapa="chat",
                 doc_id=None,
-                max_tokens=600
+                max_tokens=800
             )
 
             resposta = r.texto if r else None
-            
+
             if resposta:
-                self.texto_historico.config(state="normal")
                 if r and r.status == "bloqueado_privacidade":
-                    self.texto_historico.insert("end", "MODO PRIVADO: ", "user")
-                    self.texto_historico.insert("end", f"{resposta}\n\n")
+                    self.after(0, lambda txt=resposta: self._inserir_msg_ui("MODO PRIVADO: ", "user", txt))
                 elif r and r.status == "ok":
-                    self.texto_historico.insert("end", f"IA ({r.provedor}): ", "assistant")
-                    self.texto_historico.insert("end", f"{resposta}\n\n")
                     self.conversa.adicionar_mensagem(resposta, role="assistant")
+                    self.after(0, lambda p=r.provedor, txt=resposta: self._inserir_msg_ui(f"IA ({p}): ", "assistant", txt))
                 else:
-                    self.texto_historico.insert("end", "Atenção: ", "user")
-                    self.texto_historico.insert("end", f"{resposta}\n\n")
-                self.texto_historico.config(state="disabled")
-                self.texto_historico.see("end")
+                    self.after(0, lambda txt=resposta: self._inserir_msg_ui("Atenção: ", "user", txt))
             else:
-                self.texto_historico.config(state="normal")
-                self.texto_historico.insert("end", "IA indisponível\n\n")
-                self.texto_historico.config(state="disabled")
-        
+                self.after(0, lambda: self._inserir_msg_ui("", "user", "IA indisponível"))
+
         except Exception as e:
-            self.texto_historico.config(state="normal")
-            self.texto_historico.insert("end", f"Erro: {str(e)[:100]}\n\n")
-            self.texto_historico.config(state="disabled")
-        
+            err_msg = str(e)[:120]
+            self.after(0, lambda msg=err_msg: self._inserir_msg_ui("Erro: ", "user", msg))
+
         finally:
-            self.processando = False
-            self.btn_enviar.configure(state="normal")
+            try:
+                self.after(0, self._finalizar_processamento_ui)
+            except Exception:
+                self.processando = False
     
     def _limpar_chat(self) -> None:
         """Limpa o chat."""
@@ -288,11 +432,15 @@ class ChatPanel(ctk.CTkFrame):
             self.texto_historico.config(state="disabled")
     
     def _exportar_conversa(self) -> None:
-        """Exporta conversa para JSON."""
+        """Exporta conversa para JSON na pasta de resultados ou raiz do projeto."""
+        import os
         try:
             from .memory import GerenciadorSessoes
+            from .config import obter_raiz_projeto
             gerenciador = GerenciadorSessoes()
-            arquivo = f"/tmp/conversa_{self.sessao_id}.json"
+            pasta_out = os.path.join(obter_raiz_projeto(), "resultados")
+            os.makedirs(pasta_out, exist_ok=True)
+            arquivo = os.path.join(pasta_out, f"conversa_{self.sessao_id}.json")
             gerenciador.exportar_sessao_json(self.sessao_id, arquivo)
             messagebox.showinfo("Sucesso", f"Exportado para:\n{arquivo}")
         except Exception as e:

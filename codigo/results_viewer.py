@@ -9,15 +9,15 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
-from tkinter import messagebox, scrolledtext
+from tkinter import messagebox
 from typing import Any, Dict, List, Optional
 
 import customtkinter as ctk
 
 try:
-    from codigo.theme import PALETA
+    from codigo.theme import DarkScrolledText, PALETA
 except Exception:
-    from theme import PALETA
+    from theme import DarkScrolledText, PALETA
 
 
 class ResultsViewer(ctk.CTkFrame):
@@ -46,7 +46,7 @@ class ResultsViewer(ctk.CTkFrame):
             top,
             text="Atualizar",
             font=("Segoe UI", 10, "bold"),
-            command=self.refresh,
+            command=lambda: self.refresh(force=True),
             fg_color=PALETA["botao_secundario"],
             hover_color=PALETA["borda_aero"],
             text_color=PALETA["texto_principal"],
@@ -91,10 +91,19 @@ class ResultsViewer(ctk.CTkFrame):
         entry_busca.pack(fill="x", padx=6, pady=(6, 4))
         entry_busca.bind("<KeyRelease>", lambda e: self._aplicar_filtro())
 
-        tk_container = tk.Frame(left, bg=PALETA["console_bg"])
+        tk_container = ctk.CTkFrame(left, fg_color=PALETA["console_bg"], corner_radius=5, border_width=1, border_color=PALETA["borda_aero"])
         tk_container.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        tk_container.grid_rowconfigure(0, weight=1)
+        tk_container.grid_columnconfigure(0, weight=1)
 
-        self.scrollbar = tk.Scrollbar(tk_container, orient=tk.VERTICAL)
+        self.scrollbar = ctk.CTkScrollbar(
+            tk_container,
+            orientation="vertical",
+            fg_color="transparent",
+            button_color=PALETA["borda_aero"],
+            button_hover_color=PALETA["botao_primario"],
+            width=12,
+        )
         self.listbox = tk.Listbox(
             tk_container,
             selectmode="extended",
@@ -104,15 +113,14 @@ class ResultsViewer(ctk.CTkFrame):
             selectbackground=PALETA["botao_primario"],
             selectforeground=PALETA["texto_branco"],
             activestyle="none",
-            highlightthickness=1,
-            highlightbackground=PALETA["borda_aero"],
+            highlightthickness=0,
             bd=0,
             exportselection=False,
             font=("Consolas", 9),
         )
-        self.scrollbar.config(command=self.listbox.yview)
-        self.scrollbar.pack(side="right", fill="y")
-        self.listbox.pack(side="left", fill="both", expand=True)
+        self.scrollbar.configure(command=self.listbox.yview)
+        self.listbox.grid(row=0, column=0, sticky="nsew", padx=(4, 0), pady=4)
+        self.scrollbar.grid(row=0, column=1, sticky="ns", padx=(2, 2), pady=4)
         self.listbox.bind("<<ListboxSelect>>", lambda e: self.on_select())
 
         # --- COLUNA 1: TEXTO EXTRAÍDO BRUTO ---
@@ -132,13 +140,12 @@ class ResultsViewer(ctk.CTkFrame):
             text_color=PALETA["texto_secundario"],
         ).pack(anchor="w", padx=8, pady=(6, 2))
 
-        self.preview = scrolledtext.ScrolledText(
+        self.preview = DarkScrolledText(
             mid,
             font=("Consolas", 10),
             bg=PALETA["console_bg"],
             fg=PALETA["texto_principal"],
             insertbackground=PALETA["accent"],
-            relief="flat",
             highlightthickness=1,
             highlightbackground=PALETA["borda_aero"],
             highlightcolor=PALETA["borda_ativa"],
@@ -193,13 +200,12 @@ class ResultsViewer(ctk.CTkFrame):
             text_color=PALETA["accent_violet"],
         ).pack(anchor="w", padx=8, pady=(6, 2))
 
-        self.ficha_box = scrolledtext.ScrolledText(
+        self.ficha_box = DarkScrolledText(
             right,
             font=("Consolas", 9),
             bg=PALETA["console_bg"],
             fg=PALETA["texto_principal"],
             insertbackground=PALETA["accent"],
-            relief="flat",
             highlightthickness=1,
             highlightbackground=PALETA["borda_aero"],
             padx=8,
@@ -244,7 +250,11 @@ class ResultsViewer(ctk.CTkFrame):
             height=28,
         ).pack(side="right", padx=(4, 0), fill="x", expand=True)
 
-        self.refresh()
+        self._dirty = True
+        self.refresh(force=True)
+
+    def marcar_sujo(self):
+        self._dirty = True
 
     def _get_db_path(self) -> str:
         try:
@@ -258,7 +268,7 @@ class ResultsViewer(ctk.CTkFrame):
         itens: List[Dict[str, Any]] = []
         nomes_vistos = set()
 
-        # 1. Carregar documentos com texto extraído do SQLite
+        # 1. Carregar apenas metadados no catalogo (texto completo sob demanda no clique)
         db_path = self._get_db_path()
         if os.path.exists(db_path):
             try:
@@ -267,7 +277,7 @@ class ResultsViewer(ctk.CTkFrame):
                 cur = conn.cursor()
                 cur.execute(
                     """
-                    SELECT d.id, d.nome_arquivo, d.tipo, t.texto
+                    SELECT d.id, d.nome_arquivo, d.tipo, COALESCE(d.confianca_ocr, d.precisao, 0.0) AS conf_ocr
                     FROM documentos d
                     JOIN textos_extraidos t ON d.id = t.documento_id
                     WHERE length(trim(t.texto)) > 0
@@ -284,7 +294,8 @@ class ResultsViewer(ctk.CTkFrame):
                         "label": f"[{r['id']}] {nome}",
                         "nome_arquivo": nome,
                         "tipo": r["tipo"] or "outros",
-                        "texto": r["texto"] or "",
+                        "conf_ocr": float(r["conf_ocr"] or 0.0),
+                        "texto": None,
                         "caminho_txt": caminho_txt if os.path.exists(caminho_txt) else None,
                     })
                 conn.close()
@@ -317,8 +328,11 @@ class ResultsViewer(ctk.CTkFrame):
     def _list_results(self):
         return [it["label"] for it in self._itens_visiveis]
 
-    def refresh(self):
+    def refresh(self, force: bool = False):
+        if not force and not getattr(self, "_dirty", True) and self._itens_catalogo:
+            return
         self._itens_catalogo = self._carregar_catalogo()
+        self._dirty = False
         self._aplicar_filtro()
 
     def _aplicar_filtro(self):
@@ -343,6 +357,13 @@ class ResultsViewer(ctk.CTkFrame):
         for it in self._itens_visiveis:
             self.listbox.insert(tk.END, it["label"])
 
+        if self._item_atual is not None:
+            rot_atual = self._item_atual.get("label")
+            if not any(it.get("label") == rot_atual for it in self._itens_visiveis):
+                self._item_atual = None
+                self.preview.delete("1.0", "end")
+                self._limpar_ficha("Selecione um documento à esquerda para auditar campos e duplicidades.")
+
     def _limpar_ficha(self, mensagem: str = ""):
         self.ficha_box.config(state=tk.NORMAL)
         self.ficha_box.delete("1.0", "end")
@@ -353,21 +374,37 @@ class ResultsViewer(ctk.CTkFrame):
     def _ler_texto_item(self, item: Dict[str, Any]) -> str:
         if item.get("texto"):
             return str(item["texto"])
+        doc_id = item.get("doc_id")
+        if doc_id is not None:
+            try:
+                db_path = self._get_db_path()
+                if os.path.exists(db_path):
+                    conn = sqlite3.connect(db_path, timeout=5.0)
+                    row = conn.execute(
+                        "SELECT texto FROM textos_extraidos WHERE documento_id = ?", (int(doc_id),)
+                    ).fetchone()
+                    conn.close()
+                    if row and row[0]:
+                        item["texto"] = str(row[0])
+                        return item["texto"]
+            except Exception:
+                pass
         caminho = item.get("caminho_txt")
         if caminho and os.path.exists(caminho):
             for enc in ("utf-8", "latin-1"):
                 try:
                     with open(caminho, "r", encoding=enc) as f:
-                        return f.read()
+                        item["texto"] = f.read()
+                        return item["texto"]
                 except Exception:
                     continue
         return ""
 
-    def _renderizar_ficha(self, item: Dict[str, Any], usar_llm: bool = False):
+    def _computar_ficha_dados(self, item: Dict[str, Any], usar_llm: bool = False) -> Optional[Dict[str, Any]]:
+        """Calcula KIE e duplicidade fora ou dentro da UI (seguro para executar em thread)."""
         texto = self._ler_texto_item(item)
         if not texto.strip():
-            self._limpar_ficha("Documento sem texto extraído.")
-            return
+            return None
 
         try:
             from .document_classifier import classificar_documento, obter_macro_categoria
@@ -394,12 +431,33 @@ class ResultsViewer(ctk.CTkFrame):
             nome_arquivo_atual=item.get("nome_arquivo", ""),
             doc_id_atual=item.get("doc_id"),
         )
+        return {
+            "item": item,
+            "tipo_doc": tipo_doc,
+            "macro": macro,
+            "conf_ocr": float(item.get("conf_ocr") or 0.0),
+            "res_kie": res_kie,
+            "res_dup": res_dup,
+        }
+
+    def _renderizar_ficha_dados(self, dados: Optional[Dict[str, Any]]) -> None:
+        if not dados:
+            self._limpar_ficha("Documento sem texto extraído.")
+            return
+
+        item = dados["item"]
+        tipo_doc = dados["tipo_doc"]
+        macro = dados["macro"]
+        conf_ocr = dados["conf_ocr"]
+        res_kie = dados["res_kie"]
+        res_dup = dados["res_dup"]
 
         self._ultima_ficha_dict = {
             "arquivo": item.get("nome_arquivo"),
             "doc_id": item.get("doc_id"),
             "classe_detectada": tipo_doc,
             "macro_categoria": macro,
+            "confianca_ocr": conf_ocr,
             "kie": res_kie.to_dict(),
             "duplicidade": res_dup,
         }
@@ -413,6 +471,9 @@ class ResultsViewer(ctk.CTkFrame):
         self.ficha_box.insert("end", f"{tipo_doc.upper()}\n", "valor")
         self.ficha_box.insert("end", "Categoria: ", "rotulo")
         self.ficha_box.insert("end", f"{macro}\n", "valor")
+        if conf_ocr > 0:
+            self.ficha_box.insert("end", "OCR Conf.: ", "rotulo")
+            self.ficha_box.insert("end", f"{conf_ocr:.1f}%\n", "ok" if conf_ocr >= 75 else "alerta")
         self.ficha_box.insert("end", "Extrator : ", "rotulo")
         self.ficha_box.insert("end", f"{res_kie.provedor} ({res_kie.latencia_ms:.0f} ms)\n", "valor")
         self.ficha_box.insert("end", "Status   : ", "rotulo")
@@ -520,6 +581,10 @@ class ResultsViewer(ctk.CTkFrame):
     def preview_selected(self):
         self.on_select()
 
+    def _renderizar_ficha(self, item: Dict[str, Any], usar_llm: bool = False):
+        dados = self._computar_ficha_dados(item, usar_llm=usar_llm)
+        self._renderizar_ficha_dados(dados)
+
     def _refinar_ficha_ia(self):
         if not self._item_atual:
             messagebox.showinfo("Aviso", "Selecione um documento na lista primeiro.")
@@ -528,10 +593,26 @@ class ResultsViewer(ctk.CTkFrame):
         self.btn_kie_ia.configure(state="disabled", text="Extraindo IA...")
 
         def _worker():
+            dados = None
+            erro = None
             try:
-                self.after(0, lambda: self._renderizar_ficha(item_alvo, usar_llm=True))
-            finally:
-                self.after(0, lambda: self.btn_kie_ia.configure(state="normal", text="Refinar com IA"))
+                dados = self._computar_ficha_dados(item_alvo, usar_llm=True)
+            except Exception as e:
+                erro = str(e)
+
+            def _apply():
+                try:
+                    if erro:
+                        self._limpar_ficha(f"Falha ao refinar com IA: {erro[:120]}")
+                    else:
+                        self._renderizar_ficha_dados(dados)
+                finally:
+                    self.btn_kie_ia.configure(state="normal", text="Refinar com IA")
+
+            try:
+                self.after(0, _apply)
+            except Exception:
+                pass
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -587,7 +668,7 @@ class ResultsViewer(ctk.CTkFrame):
             except Exception as e:
                 erros.append(f"{os.path.basename(fp)}: {e}")
 
-        self.refresh()
+        self.refresh(force=True)
         if erros:
             messagebox.showerror("Erro", "\n".join(erros))
         else:

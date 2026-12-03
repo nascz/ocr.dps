@@ -63,7 +63,37 @@ class VectorStore:
         self._numpy_vetores: Optional[np.ndarray] = None
 
         self._inicializar_backend()
-        self.carregar()
+        carregado = self.carregar()
+        if carregado:
+            try:
+                total_banco = self._contar_chunks_banco()
+                if total_banco > 0 and self.total() != total_banco:
+                    logger.info(
+                        "VectorStore: índice (%d) desatualizado frente ao banco (%d); reconstruindo...",
+                        self.total(),
+                        total_banco,
+                    )
+                    self.reconstruir_do_banco()
+            except Exception:
+                pass
+
+    def _contar_chunks_banco(self) -> int:
+        import sqlite3
+        conn = sqlite3.connect(self.db.db_path, timeout=5.0)
+        try:
+            row = conn.execute(
+                """
+                SELECT COUNT(*)
+                FROM chunks c
+                JOIN textos_extraidos t ON c.texto_id = t.id
+                JOIN documentos d ON t.documento_id = d.id
+                WHERE c.modelo_embedding = ? AND c.embedding IS NOT NULL AND c.dim = ?
+                """,
+                (self.modelo_embedding, self.dim),
+            ).fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
 
     def _inicializar_backend(self) -> None:
         """Inicializa backend FAISS ou sinaliza fallback NumPy."""
@@ -193,7 +223,7 @@ class VectorStore:
             return [(self._numpy_ids[i], float(sims[i])) for i in top_indices]
 
     def salvar(self) -> bool:
-        """Persiste o índice no disco."""
+        """Persiste o índice no disco removendo artefatos desatualizados do outro backend."""
         try:
             if self.faiss_ativo:
                 self._faiss.write_index(self._index, self.arquivo_indice)
@@ -204,6 +234,12 @@ class VectorStore:
                     json.dump({"ids": self._numpy_ids, "dim": self.dim, "modelo": self.modelo_embedding}, f)
                 if self._numpy_vetores is not None:
                     np.save(self.arquivo_numpy_vecs, self._numpy_vetores)
+                # Evitar que índice FAISS antigo (com contagem obsoleta) sobreponha o índice NumPy atual
+                if os.path.exists(self.arquivo_indice):
+                    try:
+                        os.remove(self.arquivo_indice)
+                    except OSError:
+                        pass
                 return True
         except Exception as e:
             logger.warning(f"Erro ao salvar índice vetorial: {e}")

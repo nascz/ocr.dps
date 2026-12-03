@@ -1,0 +1,16 @@
+Pergunta,Doc Esperado,Rank Obtido,Doc Topo,Score Topo,Latencia (ms)
+Qual é a metodologia utilizada no trabalho de conclusão de curso?,tcc,0,nenhum,0.0000,542.6
+Quais são as cláusulas e responsabilidades das partes no contrato?,contrato,0,nenhum,0.0000,181.7
+Qual o valor total e data de emissão do comprovante?,whatsapp,0,nenhum,0.0000,176.9
+Quais conceitos de machine learning são explicados na apostila?,machine_learning,0,nenhum,0.0000,191.1
+O que diz a fundamentação teórica sobre o modelo pré-projeto?,pre-projeto,0,nenhum,0.0000,169.6
+Quais exercícios constam na lista 02?,lista_02,0,nenhum,0.0000,168.8
+Quais são as considerações finais e conclusões da pesquisa de pós-graduação?,tcc,0,nenhum,0.0000,173.5
+Qual o conteúdo programático do minicurso?,minicurso,0,nenhum,0.0000,186.1
+
+Métrica,Valor
+Recall@1,0.00%
+Recall@3,0.00%
+Recall@5,0.00%
+MRR,0.0000
+Latência Média,223.8 ms

@@ -53,8 +53,9 @@ class MotorTesseract(MotorOCR):
     """Motor de OCR baseado no Tesseract."""
     nome = "tesseract"
 
-    def __init__(self, config: str = "--oem 3 --psm 3 -l por+eng") -> None:
+    def __init__(self, config: str = "--oem 3 --psm 3 -l por+eng", timeout: int = 20) -> None:
         self.config = config
+        self.timeout = int(timeout)
 
     def disponivel(self) -> bool:
         try:
@@ -74,7 +75,7 @@ class MotorTesseract(MotorOCR):
 
         t0 = time.perf_counter()
         d = pytesseract.image_to_data(
-            img, config=self.config, output_type=pytesseract.Output.DICT
+            img, config=self.config, output_type=pytesseract.Output.DICT, timeout=self.timeout
         )
 
         palavras: List[Dict[str, Any]] = []
@@ -284,6 +285,9 @@ class MotorOllamaVision(MotorOCR):
 
     nome = "ollama_vision"
     MODELOS_VISAO = (
+        "qwen3.5",
+        "qwen3-vl",
+        "qwen3vl",
         "qwen2.5vl",
         "qwen2-vl",
         "llama3.2-vision",
@@ -365,6 +369,7 @@ class MotorOllamaVision(MotorOCR):
         payload: Dict[str, Any] = {
             "model": modelo,
             "stream": False,
+            "keep_alive": "10m",
             "options": {"temperature": 0.0, "num_predict": 1800},
             "messages": [
                 {

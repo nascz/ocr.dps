@@ -5,12 +5,12 @@ Barra de Progresso e Log Estruturado em Tempo Real. Sem emojis.
 
 import os
 import threading
-from tkinter import filedialog, messagebox, scrolledtext
+from tkinter import filedialog, messagebox
 from typing import Callable, Optional, Set
 
 import customtkinter as ctk
 
-from .theme import PALETA
+from .theme import DarkScrolledText, PALETA
 from .ocr_engines import listar_disponiveis
 
 
@@ -26,6 +26,7 @@ class ProcessingPanel(ctk.CTkFrame):
         get_selected_fn: Callable[[], Set[str]],
         processar_pasta_fn: Optional[Callable] = None,
         on_documento_processado: Optional[Callable] = None,
+        on_lote_concluido: Optional[Callable[[int, int], None]] = None,
         **kwargs
     ):
         super().__init__(parent, fg_color="transparent", **kwargs)
@@ -37,8 +38,12 @@ class ProcessingPanel(ctk.CTkFrame):
         self.get_selected_fn = get_selected_fn
         self.processar_pasta_fn = processar_pasta_fn
         self.on_documento_processado = on_documento_processado
+        self.on_lote_concluido = on_lote_concluido
         self.parent = parent
         self.processando = False
+        self._spinner_job = None
+        self._spinner_idx = 0
+        self._status_base_txt = "Pronto"
 
         self.motor_var = ctk.StringVar(value="Tesseract")
         self.colaborar_ia_var = ctk.BooleanVar(value=True)
@@ -176,13 +181,12 @@ class ProcessingPanel(ctk.CTkFrame):
         )
         terminal_container.pack(fill="both", expand=True, pady=(0, 6))
 
-        self.texto_resultado = scrolledtext.ScrolledText(
+        self.texto_resultado = DarkScrolledText(
             terminal_container,
             font=("Consolas", 10),
             bg=PALETA["console_bg"],
             fg=PALETA["texto_principal"],
             insertbackground=PALETA["accent"],
-            relief="flat",
             borderwidth=0,
             highlightthickness=0,
             wrap="word",
@@ -199,7 +203,26 @@ class ProcessingPanel(ctk.CTkFrame):
 
         self._append("[PRONTO] Selecione documentos à esquerda para iniciar pré-análise óptica e extração.\n", "info")
 
-        # 4. Barra de progresso discreta
+        # 4. Barra de status vivo + progresso discreta
+        status_row = ctk.CTkFrame(self, fg_color="transparent")
+        status_row.pack(fill="x", pady=(0, 3))
+
+        self.lbl_pipeline_status = ctk.CTkLabel(
+            status_row,
+            text="[PRONTO] Aguardando seleção de documentos",
+            font=("Consolas", 9),
+            text_color=PALETA["texto_secundario"],
+        )
+        self.lbl_pipeline_status.pack(side="left")
+
+        self.lbl_pipeline_pct = ctk.CTkLabel(
+            status_row,
+            text="0%",
+            font=("Consolas", 9, "bold"),
+            text_color=PALETA["accent"],
+        )
+        self.lbl_pipeline_pct.pack(side="right")
+
         self.progress = ctk.CTkProgressBar(
             self,
             height=6,
@@ -222,6 +245,8 @@ class ProcessingPanel(ctk.CTkFrame):
             fg_color=PALETA["botao_primario"],
             hover_color=PALETA["botao_hover"],
             text_color=PALETA["texto_branco"],
+            border_width=1,
+            border_color=PALETA["accent_violet"],
             command=self.process_selected,
             height=34,
             corner_radius=5,
@@ -235,6 +260,8 @@ class ProcessingPanel(ctk.CTkFrame):
             fg_color=PALETA["botao_cyan"],
             hover_color=PALETA["botao_cyan_hover"],
             text_color=PALETA["texto_branco"],
+            border_width=1,
+            border_color=PALETA["accent"],
             command=self.process_all,
             height=34,
             corner_radius=5,
@@ -350,13 +377,18 @@ class ProcessingPanel(ctk.CTkFrame):
             autorot = diag.get("auto_rotacao", {}) if isinstance(diag, dict) else {}
             ang_auto = autorot.get("angulo", 0) if isinstance(autorot, dict) else 0
             sc_verif = verif.get("score", 0.0)
+            status_int = verif.get("integridade_status", "")
+            int_tag = f" [{status_int}]" if status_int else ""
             rot_info = f" | auto_rot={ang_auto} graus" if ang_auto else ""
             detalhe_str = (
                 f"  Pré-análise: perfil={perfil} (nitidez={pre.get('nitidez', '-')}, filtro={cand}{rot_info})\n"
-                f"  Métricas   : confiança={conf_ocr:.1f}% | score_fidelidade={sc_verif:.2f} | tempo={tempo_s:.2f}s"
+                f"  Métricas   : confiança={conf_ocr:.1f}% | integridade={sc_verif:.2f}{int_tag} | tempo={tempo_s:.2f}s"
             )
-            if rev_ia and rev_ia.get("linhas_corrigidas", 0) > 0:
-                detalhe_str += f" | revisão_IA={rev_ia['linhas_corrigidas']} linha(s) corrigida(s)"
+            if rev_ia and (rev_ia.get("linhas_corrigidas", 0) > 0 or rev_ia.get("rejeitadas_guardiao", 0) > 0):
+                detalhe_str += (
+                    f" | revisão_IA={rev_ia.get('linhas_corrigidas', 0)} corrigida(s)"
+                    f" (guardião bloqueou {rev_ia.get('rejeitadas_guardiao', 0)})"
+                )
 
         self._save_text(nome_arquivo, texto)
 
@@ -400,19 +432,58 @@ class ProcessingPanel(ctk.CTkFrame):
         self._append_safe(f"  Classificado: [{tipo_det.upper()}] ({pct_tipo}%) -> Salvo e indexado no RAG\n\n", "sucesso")
         return True
 
+    def _iniciar_spinner_status(self, msg: str):
+        self._status_base_txt = msg
+        self._spinner_idx = 0
+
+        def _tick():
+            if not self.processando:
+                self._spinner_job = None
+                return
+            quadros = ("|", "/", "-", "\\")
+            simb = quadros[self._spinner_idx % len(quadros)]
+            self._spinner_idx += 1
+            try:
+                self.lbl_pipeline_status.configure(
+                    text=f"[{simb}] {self._status_base_txt}",
+                    text_color=PALETA["accent"],
+                )
+            except Exception:
+                return
+            self._spinner_job = self.after(140, _tick)
+
+        if self._spinner_job is not None:
+            try:
+                self.after_cancel(self._spinner_job)
+            except Exception:
+                pass
+        _tick()
+
     def _executar_lote(self, lista_arquivos):
         self._limpar_terminal()
         total = len(lista_arquivos)
         self._append(f"Iniciando pipeline para {total} documento(s)...\n\n", "titulo")
         motor_key = (self.motor_var.get() or "tesseract").strip().lower().replace(" ", "_")
-        if motor_key == "ollama_vision" and "ollama_vision" not in listar_disponiveis():
+        disp_set = set(listar_disponiveis())
+        if motor_key == "ollama_vision" and "ollama_vision" not in disp_set:
             self._append(
                 "[AVISO] Motor Ollama Vision indisponivel (nenhum modelo de visao instalado). "
                 "Rode no terminal: ollama pull qwen2.5vl:3b — usando fallback Tesseract.\n\n",
                 "aviso",
             )
+        elif motor_key in ("easyocr", "paddleocr") and motor_key not in disp_set:
+            self._append(
+                f"[AVISO] Motor opcional '{self.motor_var.get()}' não instalado neste ambiente "
+                "(veja requirements-ocr-extra.txt) — usando fallback Tesseract.\n\n",
+                "aviso",
+            )
         self.processando = True
         self.progress.set(0.0)
+        try:
+            self.lbl_pipeline_pct.configure(text="0%", text_color=PALETA["accent"])
+        except Exception:
+            pass
+        self._iniciar_spinner_status(f"Processando 0/{total}...")
         self.btn_selected.configure(state="disabled")
         self.btn_all.configure(state="disabled")
 
@@ -420,6 +491,7 @@ class ProcessingPanel(ctk.CTkFrame):
             processadas = 0
             erros = 0
             for idx, arq in enumerate(lista_arquivos, start=1):
+                self._status_base_txt = f"Processando [{idx}/{total}]: {arq[:34]}"
                 self._append_safe(f"[{idx}/{total}] Processando: {arq}\n", "info")
                 try:
                     ok = self._processar_item_unico(arq)
@@ -433,7 +505,9 @@ class ProcessingPanel(ctk.CTkFrame):
                 except Exception as e:
                     self._append_safe(f"  Erro em {arq}: {e}\n\n", "erro")
                     erros += 1
-                self.after(0, lambda p=idx / float(total): self.progress.set(p))
+                prog = idx / float(total)
+                pct_val = int(prog * 100)
+                self.after(0, lambda p=prog, pc=pct_val: (self.progress.set(p), self.lbl_pipeline_pct.configure(text=f"{pc}%")))
 
             self._append_safe("-" * 58 + "\n", "detalhe")
             self._append_safe(f"CONCLUÍDO: {processadas} extraído(s) com sucesso | {erros} falha(s)\n", "resumo")
@@ -467,12 +541,26 @@ class ProcessingPanel(ctk.CTkFrame):
 
     def _finalizar_processamento(self, ok: int, err: int):
         self.processando = False
+        if getattr(self, "_spinner_job", None) is not None:
+            try:
+                self.after_cancel(self._spinner_job)
+            except Exception:
+                pass
+            self._spinner_job = None
         try:
             self.btn_selected.configure(state="normal")
             self.btn_all.configure(state="normal")
+            cor_fim = PALETA["sucesso"] if ok > 0 and err == 0 else (PALETA["atencao"] if ok > 0 else PALETA["erro"])
+            self.lbl_pipeline_status.configure(
+                text=f"[CONCLUÍDO] {ok} extraído(s) | {err} falha(s)",
+                text_color=cor_fim,
+            )
+            self.lbl_pipeline_pct.configure(text="100%", text_color=cor_fim)
         except Exception:
             pass
-        if ok > 0:
+        if callable(self.on_lote_concluido):
+            self.on_lote_concluido(ok, err)
+        elif ok > 0:
             messagebox.showinfo(
                 "Processamento Concluído",
                 f"{ok} documento(s) extraído(s), classificado(s) e indexado(s) no RAG."

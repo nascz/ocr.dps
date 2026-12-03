@@ -16,6 +16,16 @@ from codigo.llm_router import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _isolar_config_usuario(tmp_path, monkeypatch):
+    """Impede testes unitarios de lerem ou sobrescreverem o config.json real do usuario."""
+    appdata_cfg = tmp_path / "appdata_config.json"
+    proj_cfg = tmp_path / "proj_config.json"
+    monkeypatch.setattr("codigo.config._appdata_config_path", lambda: str(appdata_cfg))
+    monkeypatch.setattr("codigo.config._project_config_path", lambda: str(proj_cfg))
+    yield
+
+
 def test_modo_privado_bloqueia_chamadas_externas_completamente():
     """Garante que dados sensíveis NUNCA vão para provedores de nuvem quando modo privado está ativo."""
     definir_modo_privado(True)
@@ -128,3 +138,51 @@ def test_status_provedores():
     nomes = [p["nome"] for p in status]
     assert "ollama" in nomes
     assert "groq" in nomes
+
+
+def test_seletor_modelos_ollama_e_cache_401(monkeypatch):
+    from codigo import llm_router
+    from codigo.config import get_config_value
+
+    fake_resp = MagicMock()
+    fake_resp.status_code = 200
+    fake_resp.json.return_value = {
+        "models": [
+            {"name": "nomic-embed-text:latest", "size": 274000000},
+            {"name": "qwen2.5:3b", "size": 2000000000},
+            {"name": "qwen3.5:4b", "size": 3400000000},
+        ]
+    }
+    monkeypatch.setattr("httpx.get", lambda *a, **kw: fake_resp)
+
+    mods = llm_router.listar_modelos_ollama(incluir_embeddings=False)
+    assert [m["nome"] for m in mods] == ["qwen2.5:3b", "qwen3.5:4b"]
+    assert mods[1]["visao"] is True
+
+    llm_router.definir_modelo_ollama(modelo_chat="qwen3.5:4b")
+    assert get_config_value("ollama_model") == "qwen3.5:4b"
+    assert llm_router.PROVEDORES_REGISTRY["ollama"]._obter_modelo() == "qwen3.5:4b"
+
+    # Simular chave DeepSeek 401 -> próxima chamada ignora sem bater rede repetidamente
+    from codigo.config import load_config, save_config
+    cfg = load_config() or {}
+    cfg["modo_privado"] = False
+    cfg["cadeia_llm"] = ["local_openai", "ollama", "groq", "gemini", "deepseek"]
+    save_config(cfg)
+    chamadas_ds = {"n": 0}
+
+    def _falha_401(*a, **kw):
+        chamadas_ds["n"] += 1
+        raise RuntimeError("AuthenticationError: Error code: 401 invalid")
+
+    with patch.object(PROVEDORES_REGISTRY["local_openai"], "disponivel", return_value=False), \
+         patch.object(PROVEDORES_REGISTRY["ollama"], "disponivel", return_value=False), \
+         patch.object(PROVEDORES_REGISTRY["groq"], "disponivel", return_value=False), \
+         patch.object(PROVEDORES_REGISTRY["gemini"], "disponivel", return_value=False), \
+         patch.object(PROVEDORES_REGISTRY["deepseek"], "disponivel", return_value=True), \
+         patch.object(PROVEDORES_REGISTRY["deepseek"], "chat", side_effect=_falha_401):
+        r1 = completar("teste 1", sensivel=False)
+        r2 = completar("teste 2", sensivel=False)
+        assert r1.status == "falha"
+        assert r2.status == "falha"
+        assert chamadas_ds["n"] == 1

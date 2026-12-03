@@ -42,7 +42,9 @@ ResultadoLLM = RespostaLLM
 
 # Cache de status de disponibilidade dos provedores (TTL de 30s)
 _STATUS_CACHE: Dict[str, Dict[str, Any]] = {}
+_AUTH_BLOQUEADOS: Dict[str, float] = {}
 CACHE_TTL_SEGUNDOS = 30.0
+AUTH_BLOQUEIO_SEGUNDOS = 300.0
 
 
 def modo_privado() -> bool:
@@ -99,6 +101,106 @@ def _checar_ollama(ollama_url: str) -> bool:
 
     _STATUS_CACHE["ollama"] = {"ativo": ativo, "timestamp": now}
     return ativo
+
+
+def listar_modelos_ollama(
+    host: Optional[str] = None,
+    incluir_embeddings: bool = False,
+) -> List[Dict[str, Any]]:
+    """Lista modelos atualmente instalados no Ollama local (/api/tags)."""
+    base = (host or os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")).rstrip("/v1").rstrip("/")
+    try:
+        import httpx
+        r = httpx.get(f"{base}/api/tags", timeout=2.0)
+        if r.status_code != 200:
+            return []
+        modelos_raw = (r.json() or {}).get("models", [])
+    except Exception:
+        return []
+
+    resultado: List[Dict[str, Any]] = []
+    for m in modelos_raw:
+        if not isinstance(m, dict):
+            continue
+        nome = str(m.get("name") or "").strip()
+        if not nome:
+            continue
+        low = nome.lower()
+        eh_embed = "embed" in low
+        if eh_embed and not incluir_embeddings:
+            continue
+        eh_visao = any(v in low for v in ("vl", "vision", "llava", "minicpm-v", "moondream", "bakllava", "qwen3.5"))
+        tamanho_gb = round(float(m.get("size") or 0) / (1024.0 ** 3), 2)
+        resultado.append({
+            "nome": nome,
+            "tamanho_gb": tamanho_gb,
+            "visao": eh_visao,
+            "embedding": eh_embed,
+        })
+    return resultado
+
+
+def definir_modelo_ollama(
+    modelo_chat: Optional[str] = None,
+    modelo_visao: Optional[str] = None,
+) -> None:
+    """Persiste modelo Ollama preferido para chat/RAG e/ou OCR de visão e limpa cache."""
+    try:
+        from .config import load_config, save_config
+        cfg = load_config() or {}
+        if modelo_chat is not None:
+            cfg["ollama_model"] = str(modelo_chat).strip()
+        if modelo_visao is not None:
+            cfg["ollama_vision_model"] = str(modelo_visao).strip()
+        save_config(cfg)
+    except Exception as e:
+        logger.warning("Erro ao salvar modelo Ollama: %s", e)
+    _STATUS_CACHE.pop("ollama_modelo", None)
+    _STATUS_CACHE.pop("ollama", None)
+
+
+def iniciar_servico_ollama(esperar_s: float = 5.0) -> Tuple[bool, str]:
+    """Inicia 'ollama serve' localmente em segundo plano caso esteja fechado no Windows/Linux."""
+    import shutil
+    import subprocess
+
+    host = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
+    _STATUS_CACHE.pop("ollama", None)
+    if _checar_ollama(host):
+        return True, "Ollama local já está online."
+
+    exe = shutil.which("ollama")
+    if not exe and os.name == "nt":
+        candidatos = [
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe"),
+            r"C:\Program Files\Ollama\ollama.exe",
+        ]
+        exe = next((p for p in candidatos if p and os.path.exists(p)), None)
+
+    if not exe:
+        return False, "Executável do Ollama não encontrado no sistema. Instale em ollama.com."
+
+    try:
+        popen_kw: Dict[str, Any] = {
+            "stdout": subprocess.DEVNULL,
+            "stderr": subprocess.DEVNULL,
+            "stdin": subprocess.DEVNULL,
+        }
+        if os.name == "nt":
+            popen_kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        subprocess.Popen([exe, "serve"], **popen_kw)
+    except Exception as e:
+        return False, f"Falha ao iniciar Ollama: {e}"
+
+    prazo = time.time() + max(1.0, float(esperar_s))
+    while time.time() < prazo:
+        _STATUS_CACHE.pop("ollama", None)
+        if _checar_ollama(host):
+            _STATUS_CACHE.pop("ollama_modelo", None)
+            return True, "Ollama iniciado com sucesso."
+        time.sleep(0.4)
+
+    return False, "Ollama foi acionado, mas ainda está inicializando na porta 11434."
 
 
 # ---------------------------------------------------------------------------
@@ -203,12 +305,18 @@ class ProvedorOllama(ProvedorLLM):
             clean_url = self.host.rstrip("/v1").rstrip("/")
             r = httpx.get(f"{clean_url}/api/tags", timeout=1.5)
             if r.status_code == 200:
-                models = [m.get("name", "") for m in r.json().get("models", [])]
+                models = [
+                    m.get("name", "")
+                    for m in r.json().get("models", [])
+                    if "embed" not in str(m.get("name", "")).lower()
+                ]
                 for pref in ["qwen2.5", "qwen3.5", "llama3.2", "mistral", "phi3"]:
                     for m in models:
                         if pref in m.lower():
+                            _STATUS_CACHE["ollama_modelo"] = {"nome": m, "timestamp": time.time()}
                             return m
                 if models:
+                    _STATUS_CACHE["ollama_modelo"] = {"nome": models[0], "timestamp": time.time()}
                     return models[0]
         except Exception:
             pass
@@ -222,15 +330,31 @@ class ProvedorOllama(ProvedorLLM):
         timeout: float
     ) -> Tuple[str, int, int, str]:
         clean_url = self.host.rstrip("/v1").rstrip("/")
-        modelo = self._obter_modelo()
+        cfg_mod = None
+        try:
+            from .config import get_config_value
+            cfg_mod = get_config_value("ollama_model")
+        except Exception:
+            cfg_mod = None
+        cached_m = _STATUS_CACHE.get("ollama_modelo")
+        if os.getenv("OLLAMA_MODEL"):
+            modelo = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+        elif cfg_mod:
+            modelo = str(cfg_mod).strip()
+        elif cached_m and (time.time() - cached_m.get("timestamp", 0.0) < CACHE_TTL_SEGUNDOS):
+            modelo = cached_m["nome"]
+        else:
+            modelo = self._obter_modelo()
         import httpx
         payload = {
             "model": modelo,
             "messages": messages,
             "stream": False,
+            "keep_alive": "10m",
             "options": {
                 "temperature": temperatura,
-                "num_predict": max_tokens
+                "num_predict": max_tokens,
+                "num_ctx": 3072,
             }
         }
         if "qwen3" in modelo.lower():
@@ -536,6 +660,10 @@ def completar(
             if sensivel and not permitir_nuvem:
                 # Dado sensível e nuvem não autorizada para sensíveis: pular
                 continue
+            ts_auth_bad = _AUTH_BLOQUEADOS.get(prov.nome)
+            if ts_auth_bad and (time.time() - ts_auth_bad < AUTH_BLOQUEIO_SEGUNDOS):
+                ultimo_motivo = f"{prov.nome} ignorado (chave rejeitada recentemente com HTTP 401)"
+                continue
 
         # Checar disponibilidade (com cache 30s)
         try:
@@ -588,6 +716,8 @@ def completar(
             lat_ms = (time.perf_counter() - t0) * 1000.0
             msg_erro = f"{type(e).__name__}: {str(e)[:150]}"
             logger.warning("Falha no provedor %s: %s", prov.nome, msg_erro)
+            if prov.externo and ("401" in msg_erro or "AuthenticationError" in msg_erro):
+                _AUTH_BLOQUEADOS[prov.nome] = time.time()
 
             fallback_de.append(prov.nome)
             ultimo_motivo = f"{prov.nome} falhou ({msg_erro})"
